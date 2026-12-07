@@ -1,0 +1,66 @@
+{
+  "name": "remote-ws-tunnels",
+  "displayName": "Remote WS Tunnels",
+  "description": "WebSocket tunnel remote authority resolvers configured by prefix.",
+  "publisher": "Linli",
+  "version": "0.1.0",
+  "engines": {
+    "vscode": "^1.125.0"
+  },
+  "enabledApiProposals": [
+    "resolvers"
+  ],
+  "extensionKind": [
+    "ui"
+  ],
+  "main": "./out/main.js",
+  "icon": "images/icon.png",
+  "activationEvents": [
+    "*",
+    "onResolveRemoteAuthority:example"
+  ],
+  "contributes": {
+    "configuration": {
+      "title": "Remote WS Tunnels",
+      "properties": {
+        "remoteWsTunnels.tunnels": {
+          "type": "array",
+          "scope": "application",
+          "default": [],
+          "description": "Remote connections served by WebSocket tunnels. Each entry maps a remote authority prefix to a gateway; sessions are prepared per client and each VS Code connection is tunneled through the gateway. Changes require a window reload.",
+          "items": {
+            "type": "object",
+            "required": [
+              "prefix",
+              "address",
+              "target"
+            ],
+            "properties": {
+              "prefix": {
+                "type": "string",
+                "description": "Remote authority prefix, matched case-sensitively. 'example' handles remote URLs such as vscode-remote://example+host/path."
+              },
+              "address": {
+                "type": "string",
+                "description": "Gateway base URL (http://, https://, ws:// or wss://) or host. Bare hosts use http/https based on secure."
+              },
+              "target": {
+                "type": "string",
+                "description": "Opaque target address passed to the gateway, such as a pod IP or short name."
+              },
+              "token": {
+                "type": "string",
+                "description": "Optional user token sent as a Bearer token; the gateway forwards it to its external authorization system."
+              },
+              "secure": {
+                "type": "boolean",
+                "default": false,
+                "description": "Use https/wss when address does not specify a scheme."
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,5 @@
+node_modules/
+extension/out/
+extension/*.vsix
+server/out/
+release/

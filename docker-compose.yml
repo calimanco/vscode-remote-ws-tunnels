@@ -1,0 +1,23 @@
+services:
+  gateway:
+    build:
+      context: .
+      dockerfile: server/Dockerfile
+    container_name: rwt-gateway
+    ports:
+      - "18080:8080"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - server-cache:/var/cache/remote-ws-tunnels/servers
+      - ./server/test/gateway.config.mjs:/app/default.config.mjs:ro
+    depends_on:
+      - target
+
+  target:
+    build:
+      context: ./server/test/target
+    container_name: rwt-target
+    command: ["tail", "-f", "/dev/null"]
+
+volumes:
+  server-cache:

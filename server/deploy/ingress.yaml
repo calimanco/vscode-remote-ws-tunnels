@@ -1,0 +1,50 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: rwt-gateway
+  namespace: rwt
+spec:
+  # Keep one replica unless you add sticky routing or shared session state:
+  # the gateway stores prepared sessions in memory.
+  selector:
+    app: rwt-gateway
+  ports:
+    - name: http
+      port: 8080
+      targetPort: 8080
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: rwt-gateway
+  namespace: rwt
+  annotations:
+    # Long-lived VS Code WebSocket connections: do not cut them at the
+    # ingress-nginx default 60s read timeout.
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "3600"
+
+    # WebSocket upgrade requires HTTP/1.1 and no proxy buffering.
+    nginx.ingress.kubernetes.io/proxy-http-version: "1.1"
+    nginx.ingress.kubernetes.io/proxy-buffering: "off"
+    nginx.ingress.kubernetes.io/proxy-request-buffering: "off"
+
+    # TLS termination. Remove this and the tls block below if using plain http/ws.
+    nginx.ingress.kubernetes.io/ssl-redirect: "true"
+spec:
+  ingressClassName: nginx
+  tls:
+    - hosts:
+        - gateway.example.com
+      secretName: rwt-gateway-tls
+  rules:
+    - host: gateway.example.com
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: rwt-gateway
+                port:
+                  name: http

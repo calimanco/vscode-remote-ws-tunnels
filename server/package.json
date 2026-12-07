@@ -1,0 +1,18 @@
+{
+  "name": "rwt-gateway",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Remote WS Tunnels gateway: prepares VS Code Server sessions and relays WebSocket traffic to target containers.",
+  "main": "out/index.js",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "start": "node out/index.js --config ./default.config.mjs"
+  },
+  "dependencies": {
+    "@kubernetes/client-node": "^2.0.1",
+    "dockerode": "^5.0.1",
+    "ws": "^8.22.0"
+  }
+}

@@ -1,0 +1,124 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'extension-v*'
+      - 'server-v*'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  extension:
+    if: startsWith(github.ref_name, 'extension-v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - run: npm ci
+
+      - name: Verify tag matches extension version
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          VERSION="${TAG#extension-v}"
+          PKG_VERSION="$(node -p "require('./extension/package.json').version")"
+          if [ "$VERSION" != "$PKG_VERSION" ]; then
+            echo "Tag version '$VERSION' does not match extension/package.json version '$PKG_VERSION'."
+            exit 1
+          fi
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+
+      - run: npm run check
+      - run: npm run package:extension
+
+      - name: Create checksum
+        run: |
+          set -euo pipefail
+          cd extension
+          sha256sum "remote-ws-tunnels-${VERSION}.vsix" > "remote-ws-tunnels-${VERSION}.vsix.sha256"
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          ASSET="extension/remote-ws-tunnels-${VERSION}.vsix"
+          CHECKSUM="${ASSET}.sha256"
+          NOTES="Remote WS Tunnels extension ${VERSION}
+
+          Install with:
+          code --install-extension remote-ws-tunnels-${VERSION}.vsix
+
+          See README.md for proposed API setup."
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$ASSET" "$CHECKSUM" --clobber
+          else
+            gh release create "$TAG" "$ASSET" "$CHECKSUM" \
+              --title "Remote WS Tunnels Extension ${VERSION}" \
+              --notes "$NOTES" \
+              --latest
+          fi
+
+  server:
+    if: startsWith(github.ref_name, 'server-v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - run: npm ci
+
+      - name: Verify tag matches server version
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          VERSION="${TAG#server-v}"
+          PKG_VERSION="$(node -p "require('./server/package.json').version")"
+          if [ "$VERSION" != "$PKG_VERSION" ]; then
+            echo "Tag version '$VERSION' does not match server/package.json version '$PKG_VERSION'."
+            exit 1
+          fi
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+
+      - run: npm run check
+      - run: npm run package:server
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          ASSET="release/rwt-gateway-${VERSION}.tar.gz"
+          CHECKSUM="${ASSET}.sha256"
+          NOTES="Compiled RWT Gateway server ${VERSION}
+
+          Download the tarball and checksum, then follow README.md in the archive."
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$ASSET" "$CHECKSUM" --clobber
+          else
+            gh release create "$TAG" "$ASSET" "$CHECKSUM" \
+              --title "RWT Gateway Server ${VERSION}" \
+              --notes "$NOTES" \
+              --latest=false
+          fi
