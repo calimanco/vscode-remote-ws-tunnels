@@ -35,7 +35,21 @@ async function start(): Promise<void> {
 		void handleRequest(req, res);
 	});
 	server.on('upgrade', (req, socket, head) => {
-		void handleUpgrade(req, socket, head);
+		// The socket is detached from the HTTP server's error handling once the
+		// 'upgrade' event fires; an unhandled 'error' event would take the
+		// gateway down.
+		socket.on('error', (err: Error) => {
+			log(`upgrade socket error: ${err.message}`);
+		});
+		// handleUpgrade is async; never leave its rejection unhandled, or a
+		// malformed request can terminate the process.
+		void handleUpgrade(req, socket, head).catch((err: unknown) => {
+			const message = err instanceof Error ? err.message : String(err);
+			log(`upgrade failed: ${message}`);
+			if (!socket.destroyed) {
+				socket.destroy();
+			}
+		});
 	});
 	server.listen(config.port, config.host, () => {
 		log(`listening on ${config.host}:${config.port} (driver=${driver.kind})`);
@@ -109,7 +123,15 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
 }
 
 async function handleUpgrade(req: IncomingMessage, socket: Duplex, head: Buffer): Promise<void> {
-	const url = new URL(req.url ?? '/', `http://${req.headers.host ?? 'localhost'}`);
+	let url: URL;
+	try {
+		url = new URL(req.url ?? '/', `http://${req.headers.host ?? 'localhost'}`);
+	} catch {
+		// A malformed Host header or request target must not throw here: this is
+		// reachable before authentication, so an uncaught error is a remote DoS.
+		rejectUpgrade(socket, 400, 'Bad Request');
+		return;
+	}
 	const match = /^\/tunnel\/([^/]+)$/.exec(url.pathname);
 	if (!match) {
 		rejectUpgrade(socket, 404, 'Not Found');
@@ -145,8 +167,18 @@ async function handleUpgrade(req: IncomingMessage, socket: Duplex, head: Buffer)
 }
 
 function rejectUpgrade(socket: Duplex, status: number, reason: string): void {
-	socket.write(`HTTP/1.1 ${status} ${reason}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
-	socket.destroy();
+	if (socket.destroyed) {
+		return;
+	}
+	const response = `HTTP/1.1 ${status} ${reason}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`;
+	// Destroying immediately can discard the queued response; flush it first,
+	// but never let a client that stops reading hold the socket open.
+	const timer = setTimeout(() => socket.destroy(), 1_000);
+	timer.unref();
+	socket.write(response, () => {
+		clearTimeout(timer);
+		socket.destroy();
+	});
 }
 
 function readBearerToken(req: IncomingMessage): string | undefined {
