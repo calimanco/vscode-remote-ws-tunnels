@@ -20,7 +20,6 @@ const registered = new Map();
 const tunnels = [{
 	prefix: 'example',
 	address: gatewayBase,
-	target,
 	token: userToken,
 	secure: false,
 }];
@@ -66,6 +65,9 @@ const fakeVscode = {
 	},
 	commands: {
 		async executeCommand() { },
+		registerCommand() {
+			return { dispose() { } };
+		},
 	},
 	ManagedResolvedAuthority,
 	RemoteAuthorityResolverError,
@@ -88,7 +90,7 @@ async function main() {
 	const resolver = registered.get('example');
 	assert.ok(resolver, 'resolver was not registered');
 
-	const resolved = await resolver.resolve('example+demo');
+	const resolved = await resolver.resolve(`example+${target}`);
 	assert.ok(resolved instanceof ManagedResolvedAuthority);
 	assert.ok(resolved.connectionToken, 'connectionToken must be returned');
 

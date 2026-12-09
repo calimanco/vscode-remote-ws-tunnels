@@ -16,9 +16,14 @@ fs.writeFileSync(
 
 const serverSockets = [];
 const wss = new WebSocketServer({ noServer: true });
-const server = http.createServer((req, res) => {
+const server = http.createServer(async (req, res) => {
 	if (req.method === 'POST' && req.url === '/v1/sessions') {
-		req.resume();
+		let body = '';
+		for await (const chunk of req) {
+			body += chunk;
+		}
+		const request = JSON.parse(body);
+		assert.equal(request.target, 'demo', 'the authority host must be sent as target');
 		const port = server.address().port;
 		const json = JSON.stringify({
 			wsUrl: `ws://127.0.0.1:${port}/tunnel/test-session?token=ws-token`,
@@ -49,7 +54,6 @@ const registered = new Map();
 const tunnels = [{
 	prefix: 'example',
 	address: `http://127.0.0.1:${server.address().port}`,
-	target: 'demo',
 	token: 'user-token',
 	secure: false,
 }];
@@ -100,6 +104,9 @@ const fakeVscode = {
 	commands: {
 		async executeCommand(command) {
 			commands.push(command);
+		},
+		registerCommand() {
+			return { dispose() { } };
 		},
 	},
 	ManagedResolvedAuthority,

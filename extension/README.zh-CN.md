@@ -47,7 +47,6 @@ code --enable-proposed-api Linli.remote-ws-tunnels
     {
       "prefix": "example",
       "address": "gateway.example.com:443",
-      "target": "10.244.0.10",
       "token": "<用户 token>",
       "secure": true
     }
@@ -59,24 +58,48 @@ code --enable-proposed-api Linli.remote-ws-tunnels
 |---|---|
 | `prefix` | 远程 authority 前缀，例如 `example`。 |
 | `address` | 网关基础 URL 或主机名；不带协议时由 `secure` 决定 http/https。 |
-| `target` | 目标容器地址，例如 Pod IP 或短名称。 |
 | `token` | 可选的网关鉴权用户 token。 |
 | `secure` | `address` 未指定协议时使用 https/wss。 |
+
+目标地址取自远程 authority：`+` 后面的内容会作为 target 传给网关。
 
 修改该配置后需要重载窗口。
 
 ## 使用
 
-远程 authority 使用 `<prefix>+<arg>` 形式：
+远程 authority 使用 `<prefix>+<target>` 形式：
 
 ```text
-vscode-remote://example+host/path
+vscode-remote://example+10.244.0.10/path
 ```
 
-`+` 后面的内容由 VS Code 透传；实际目标取该 prefix 配置的 `target`。例如：
+例如：
 
 ```bash
-code --remote example+host /workspace
+code --remote example+10.244.0.10 /workspace
+```
+
+直接使用 CLI/URI 打开时，需要扩展已经激活；要保证冷启动可靠，请使用下面的
+命令方式。如有固定 prefix，也可以自行添加静态 `onResolveRemoteAuthority` 事件。
+
+`+` 是必需的：VS Code 通过 `<prefix>+<target>` 将 authority 路由到已注册的
+resolver；第一个 `+` 之后的内容就是 target。
+
+### 命令面板
+
+运行 `Remote WS Tunnels: Open Remote Folder`，输入以下任一形式：
+
+```text
+example+10.244.0.10
+vscode-remote://example+10.244.0.10
+vscode-remote://example+10.244.0.10/workspace
+```
+
+prefix 必须是已配置的 tunnel。未提供路径时默认打开 `/`。其他扩展也可以通过
+命令调用：
+
+```ts
+await vscode.commands.executeCommand('remoteWsTunnels.open', 'example+10.244.0.10');
 ```
 
 ## 安全
@@ -91,4 +114,12 @@ code --remote example+host /workspace
 
 ```bash
 code --install-extension remote-ws-tunnels-<version>.vsix
+```
+
+macOS 上如果 `code` 不在 `PATH` 中，可以在命令面板运行
+`Shell Command: Install 'code' command in PATH`，或直接使用应用自带的 CLI：
+
+```bash
+"/Applications/Visual Studio Code.app/Contents/Resources/app/bin/code" \
+  --install-extension remote-ws-tunnels-<version>.vsix
 ```

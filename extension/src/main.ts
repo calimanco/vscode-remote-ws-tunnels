@@ -8,6 +8,7 @@ import { EventEmitter } from 'node:events';
 
 const CONFIG_SECTION = 'remoteWsTunnels';
 const CONFIG_KEY = 'tunnels';
+const OPEN_COMMAND = 'remoteWsTunnels.open';
 const PREPARE_TIMEOUT_MS = 600_000;
 // vscode.env.sessionId is a fixed placeholder when telemetry is disabled,
 // so append a per-extension-host nonce to keep windows distinct.
@@ -16,7 +17,6 @@ const CLIENT_SESSION_ID = `${vscode.env.sessionId}-${randomUUID()}`;
 interface TunnelConfig {
 	readonly prefix: string;
 	readonly address: string;
-	readonly target: string;
 	readonly token?: string;
 	readonly secure: boolean;
 }
@@ -172,9 +172,8 @@ function normalizeTunnel(entry: unknown): TunnelConfig | undefined {
 	const record = entry as Record<string, unknown>;
 	const prefix = typeof record.prefix === 'string' ? record.prefix.trim() : '';
 	const address = typeof record.address === 'string' ? record.address.trim() : '';
-	const target = typeof record.target === 'string' ? record.target.trim() : '';
-	if (!prefix || !address || !target) {
-		console.warn('[remote-ws-tunnels] ignoring tunnel entry without prefix/address/target.');
+	if (!prefix || !address) {
+		console.warn('[remote-ws-tunnels] ignoring tunnel entry without prefix/address.');
 		return undefined;
 	}
 	if (/[+@/?#\s]/.test(prefix)) {
@@ -184,7 +183,6 @@ function normalizeTunnel(entry: unknown): TunnelConfig | undefined {
 	return {
 		prefix,
 		address,
-		target,
 		token: typeof record.token === 'string' ? record.token : undefined,
 		secure: record.secure === true,
 	};
@@ -268,11 +266,34 @@ function postJson(url: URL, headers: Record<string, string>, body: string, timeo
 	});
 }
 
+function targetFromAuthority(tunnel: TunnelConfig, authority: string): string {
+	const prefix = `${tunnel.prefix}+`;
+	if (!authority.startsWith(prefix)) {
+		throw new Error(`authority '${authority}' must start with '${prefix}'`);
+	}
+	const encoded = authority.slice(prefix.length);
+	if (!encoded) {
+		throw new Error(`authority '${authority}' is missing a target after '+'`);
+	}
+	let target: string;
+	try {
+		target = decodeURIComponent(encoded);
+	} catch {
+		throw new Error(`authority '${authority}' contains an invalid encoded target`);
+	}
+	const trimmed = target.trim();
+	if (!trimmed) {
+		throw new Error(`authority '${authority}' has an empty target`);
+	}
+	return trimmed;
+}
+
 async function prepareSession(tunnel: TunnelConfig, authority: string): Promise<PreparedSession> {
 	const endpoint = prepareEndpoint(gatewayBaseUrl(tunnel));
 	const product = readProductInfo();
+	const target = targetFromAuthority(tunnel, authority);
 	const body = JSON.stringify({
-		target: tunnel.target,
+		target,
 		commit: product.commit,
 		quality: product.quality,
 		clientSessionId: CLIENT_SESSION_ID,
@@ -378,6 +399,82 @@ function createResolver(tunnel: TunnelConfig): vscode.RemoteAuthorityResolver {
 	};
 }
 
+interface ParsedRemoteInput {
+	readonly prefix: string;
+	readonly target: string;
+	readonly path: string;
+}
+
+function parseRemoteInput(input: string): ParsedRemoteInput | undefined {
+	let value = input.trim();
+	if (/^vscode-remote:\/\//i.test(value)) {
+		value = value.slice('vscode-remote://'.length);
+	}
+
+	const slash = value.indexOf('/');
+	const authority = slash === -1 ? value : value.slice(0, slash);
+	const rawPath = slash === -1 ? '/' : value.slice(slash);
+	const plus = authority.indexOf('+');
+	if (plus <= 0) {
+		return undefined;
+	}
+
+	let prefix: string;
+	let target: string;
+	let remotePath: string;
+	try {
+		prefix = decodeURIComponent(authority.slice(0, plus));
+		target = decodeURIComponent(authority.slice(plus + 1));
+		remotePath = decodeURIComponent(rawPath);
+	} catch {
+		return undefined;
+	}
+	if (!prefix || !target.trim()) {
+		return undefined;
+	}
+	if (!remotePath.startsWith('/')) {
+		remotePath = `/${remotePath}`;
+	}
+	return { prefix, target: target.trim(), path: remotePath };
+}
+
+async function openRemoteFolder(tunnels: readonly TunnelConfig[], value?: string): Promise<void> {
+	const input = typeof value === 'string' && value.trim()
+		? value
+		: await vscode.window.showInputBox({
+			prompt: 'Enter prefix+target or vscode-remote://prefix+target[/path]',
+			placeHolder: 'example+10.244.0.10',
+			ignoreFocusOut: true,
+		});
+	if (!input) {
+		return;
+	}
+
+	const parsed = parseRemoteInput(input);
+	if (!parsed) {
+		void vscode.window.showErrorMessage(
+			'Enter <prefix>+<target> or vscode-remote://<prefix>+<target>[/path].'
+		);
+		return;
+	}
+
+	const tunnel = tunnels.find(candidate => candidate.prefix === parsed.prefix);
+	if (!tunnel) {
+		const available = tunnels.map(candidate => candidate.prefix).join(', ') || '(none)';
+		void vscode.window.showErrorMessage(
+			`Unknown prefix '${parsed.prefix}'. Configured prefixes: ${available}.`
+		);
+		return;
+	}
+
+	const uri = vscode.Uri.from({
+		scheme: 'vscode-remote',
+		authority: `${tunnel.prefix}+${parsed.target}`,
+		path: parsed.path,
+	});
+	await vscode.commands.executeCommand('vscode.openFolder', uri, { forceNewWindow: true });
+}
+
 export function activate(context: vscode.ExtensionContext): void {
 	const tunnels = readTunnels();
 	for (const tunnel of tunnels) {
@@ -385,6 +482,11 @@ export function activate(context: vscode.ExtensionContext): void {
 			vscode.workspace.registerRemoteAuthorityResolver(tunnel.prefix, createResolver(tunnel))
 		);
 	}
+	context.subscriptions.push(
+		vscode.commands.registerCommand(OPEN_COMMAND, (value?: unknown) => {
+			return openRemoteFolder(tunnels, typeof value === 'string' ? value : undefined);
+		})
+	);
 	const prefixes = tunnels.map(tunnel => tunnel.prefix).join(', ');
 	console.log(`[remote-ws-tunnels] registered ${tunnels.length} resolver(s): ${prefixes || '(none)'}`);
 

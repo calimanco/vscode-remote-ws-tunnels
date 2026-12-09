@@ -17,9 +17,16 @@
   "icon": "images/icon.png",
   "activationEvents": [
     "*",
-    "onResolveRemoteAuthority:example"
+    "onCommand:remoteWsTunnels.open"
   ],
   "contributes": {
+    "commands": [
+      {
+        "command": "remoteWsTunnels.open",
+        "title": "Open Remote Folder",
+        "category": "Remote WS Tunnels"
+      }
+    ],
     "configuration": {
       "title": "Remote WS Tunnels",
       "properties": {
@@ -27,26 +34,21 @@
           "type": "array",
           "scope": "application",
           "default": [],
-          "description": "Remote connections served by WebSocket tunnels. Each entry maps a remote authority prefix to a gateway; sessions are prepared per client and each VS Code connection is tunneled through the gateway. Changes require a window reload.",
+          "description": "Remote connections served by WebSocket tunnels. Each entry maps a remote authority prefix to a gateway; the target is the authority host after '+'. Sessions are prepared per client and each VS Code connection is tunneled through the gateway. Changes require a window reload.",
           "items": {
             "type": "object",
             "required": [
               "prefix",
-              "address",
-              "target"
+              "address"
             ],
             "properties": {
               "prefix": {
                 "type": "string",
-                "description": "Remote authority prefix, matched case-sensitively. 'example' handles remote URLs such as vscode-remote://example+host/path."
+                "description": "Remote authority prefix, matched case-sensitively. 'example' handles remote URLs such as vscode-remote://example+<target>/path."
               },
               "address": {
                 "type": "string",
                 "description": "Gateway base URL (http://, https://, ws:// or wss://) or host. Bare hosts use http/https based on secure."
-              },
-              "target": {
-                "type": "string",
-                "description": "Opaque target address passed to the gateway, such as a pod IP or short name."
               },
               "token": {
                 "type": "string",

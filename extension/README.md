@@ -50,7 +50,6 @@ Add one entry per prefix under `remoteWsTunnels.tunnels`:
     {
       "prefix": "example",
       "address": "gateway.example.com:443",
-      "target": "10.244.0.10",
       "token": "<user token>",
       "secure": true
     }
@@ -62,25 +61,50 @@ Add one entry per prefix under `remoteWsTunnels.tunnels`:
 |---|---|
 | `prefix` | Remote authority prefix, for example `example`. |
 | `address` | Gateway base URL or host; bare hosts use http/https based on `secure`. |
-| `target` | Target container address, such as a Pod IP or short name. |
 | `token` | Optional user token for gateway authorization. |
 | `secure` | Use https/wss when `address` has no scheme. |
+
+The target is taken from the remote authority: everything after `+` is passed
+to the gateway as the target address.
 
 Changes to this setting require reloading the window.
 
 ## Usage
 
-Open a remote authority in the form `<prefix>+<arg>`:
+Open a remote authority in the form `<prefix>+<target>`:
 
 ```text
-vscode-remote://example+host/path
+vscode-remote://example+10.244.0.10/path
 ```
 
-The value after `+` is passed through by VS Code; the actual target is the
-`target` configured for that prefix. For example:
+For example:
 
 ```bash
-code --remote example+host /workspace
+code --remote example+10.244.0.10 /workspace
+```
+
+Direct CLI/URI opening works once the extension is active; for a reliable cold
+start, use the command below. A static `onResolveRemoteAuthority` event can be
+added for a fixed prefix if needed.
+
+The `+` is required: VS Code routes `<prefix>+<target>` authorities to the
+registered resolver. Everything after the first `+` is the target.
+
+### Command Palette
+
+Run `Remote WS Tunnels: Open Remote Folder`, then enter one of:
+
+```text
+example+10.244.0.10
+vscode-remote://example+10.244.0.10
+vscode-remote://example+10.244.0.10/workspace
+```
+
+The prefix must match a configured tunnel. If no path is provided, `/` is
+opened. Other extensions can invoke the command with the same string:
+
+```ts
+await vscode.commands.executeCommand('remoteWsTunnels.open', 'example+10.244.0.10');
 ```
 
 ## Security
@@ -95,4 +119,13 @@ Install the provided VSIX from the Extensions view (“Install from VSIX”), or
 
 ```bash
 code --install-extension remote-ws-tunnels-<version>.vsix
+```
+
+On macOS, if `code` is not on your `PATH`, run
+`Shell Command: Install 'code' command in PATH` from the Command Palette, or
+use the bundled CLI directly:
+
+```bash
+"/Applications/Visual Studio Code.app/Contents/Resources/app/bin/code" \
+  --install-extension remote-ws-tunnels-<version>.vsix
 ```
