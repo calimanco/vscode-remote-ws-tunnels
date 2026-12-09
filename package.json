@@ -21,8 +21,10 @@
         "test:installer": "npm run compile:server && node server/test/server-installer.test.mjs",
         "test:drivers": "npm run compile:server && node server/test/driver-selection.test.mjs",
         "test:defaults": "npm run compile:server && node server/test/default-config.test.mjs",
+        "test:upgrade": "npm run compile:server && node server/test/upgrade-hardening.test.mjs",
         "test:authz": "npm run compile:server && node server/test/authorizer.test.mjs && node server/test/session-authz.test.mjs",
         "test:extension-authz": "npm run compile:extension && node server/test/extension-authz-prompt.test.mjs && node server/test/extension-tunnel-expiry.test.mjs",
+        "test:extension-command": "npm run compile:extension && node server/test/extension-open-command.test.mjs",
         "test:k8s": "npm run compile:server && node server/test/k8s-exec.test.mjs"
     },
     "dependencies": {

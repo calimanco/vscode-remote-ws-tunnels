@@ -27,7 +27,6 @@ const registered = new Map();
 const tunnels = [{
 	prefix: 'example',
 	address: gatewayBase,
-	target: 'demo',
 	token: 'expired-token',
 	secure: false,
 }];
@@ -78,6 +77,9 @@ const fakeVscode = {
 	commands: {
 		async executeCommand(command) {
 			commands.push(command);
+		},
+		registerCommand() {
+			return { dispose() { } };
 		},
 	},
 	ManagedResolvedAuthority,
