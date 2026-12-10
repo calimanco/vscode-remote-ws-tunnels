@@ -8,6 +8,7 @@ const requireFromHere = createRequire(import.meta.url);
 const {
 	AllowAllAuthorizer,
 	AuthorizationError,
+	DEFAULT_SUBJECT,
 	HttpAuthorizer,
 	describeTarget,
 } = requireFromHere(path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../out/authz.js'));
@@ -32,8 +33,12 @@ const server = http.createServer(async (req, res) => {
 		send(res, 200, { allow: false, reason: 'not a member' });
 		return;
 	}
-	if (req.url === '/invalid') {
+	if (req.url === '/missing-subject') {
 		send(res, 200, { allow: true });
+		return;
+	}
+	if (req.url === '/bad-subject') {
+		send(res, 200, { allow: true, subject: 123 });
 		return;
 	}
 	if (req.url === '/error') {
@@ -54,7 +59,7 @@ const base = `http://127.0.0.1:${server.address().port}`;
 
 try {
 	const allowAll = new AllowAllAuthorizer();
-	assert.deepEqual(await allowAll.authorize(authorizationRequest), { allow: true, subject: 'authz-disabled' });
+	assert.deepEqual(await allowAll.authorize(authorizationRequest), { allow: true, subject: DEFAULT_SUBJECT });
 
 	assert.equal(describeTarget({ uri: 'test://x', name: 'x', address: '127.0.0.1', exec: async () => ({}) }), null);
 	assert.deepEqual(
@@ -115,8 +120,11 @@ try {
 	assert.deepEqual(denied, { allow: false, reason: 'not a member' });
 	assert.equal(lastRequest.headers.authorization, undefined);
 
+	const missingSubject = await new HttpAuthorizer(new URL(`${base}/missing-subject`), undefined, 1000).authorize(authorizationRequest);
+	assert.equal(missingSubject.allow, true);
+	assert.equal(missingSubject.subject, undefined);
 	await assert.rejects(
-		() => new HttpAuthorizer(new URL(`${base}/invalid`), undefined, 1000).authorize(authorizationRequest),
+		() => new HttpAuthorizer(new URL(`${base}/bad-subject`), undefined, 1000).authorize(authorizationRequest),
 		isAuthzError(503),
 	);
 	await assert.rejects(

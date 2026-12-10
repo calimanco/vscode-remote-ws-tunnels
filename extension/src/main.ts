@@ -337,7 +337,7 @@ async function promptReloadForUnauthorized(): Promise<void> {
 	unauthorizedPromptShown = true;
 	try {
 		const choice = await vscode.window.showWarningMessage(
-			'Remote WS tunnel: the remote session is unauthorized or expired. Reload the window to sign in again.',
+			'Remote WS tunnel: the remote session is unauthorized, expired, or its server is no longer reachable. Reload the window to reconnect.',
 			'Reload Window'
 		);
 		if (choice === 'Reload Window') {
@@ -350,7 +350,7 @@ async function promptReloadForUnauthorized(): Promise<void> {
 
 async function handleTunnelConnectionLost(session: PreparedSession): Promise<void> {
 	const status = await checkSessionStatus(session.wsUrl);
-	if (status === 401) {
+	if (status === 401 || status === 410) {
 		void promptReloadForUnauthorized();
 	}
 }

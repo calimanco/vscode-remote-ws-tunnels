@@ -1,6 +1,6 @@
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import net from 'node:net';
-import { AuthorizationError, describeTarget } from './authz';
+import { AuthorizationError, DEFAULT_SUBJECT, describeTarget } from './authz';
 import type { Authorizer } from './authz';
 import type { GatewayConfig } from './config';
 import type { ContainerDriver, TargetContainer, TargetEndpoint } from './drivers';
@@ -22,6 +22,9 @@ export interface Session extends SessionRequest {
 	readonly subject: string;
 	readonly uri: string;
 	readonly expiresAt: number | undefined;
+	readonly pid: number | undefined;
+	readonly controlFile: string | undefined;
+	readonly container: TargetContainer;
 }
 
 type Log = (message: string, ...args: unknown[]) => void;
@@ -29,7 +32,9 @@ type Log = (message: string, ...args: unknown[]) => void;
 export class SessionManager {
 	private readonly sessions = new Map<string, Session>();
 	private readonly sessionsByKey = new Map<string, Session>();
-	private readonly usedPorts = new Set<number>();
+	private readonly usedPorts = new Map<string, Set<number>>();
+	private readonly activeConnections = new Map<string, number>();
+	private readonly sweepTimer: NodeJS.Timeout;
 	private preparationQueue: Promise<unknown> = Promise.resolve();
 
 	constructor(
@@ -38,7 +43,54 @@ export class SessionManager {
 		private readonly installer: ServerInstaller,
 		private readonly authorizer: Authorizer,
 		private readonly log: Log,
-	) { }
+	) {
+		this.sweepTimer = setInterval(() => {
+			void this.enqueue(async () => {
+				await this.sweepExpired();
+			}).catch(err => {
+				const message = err instanceof Error ? err.message : String(err);
+				this.log(`session sweep failed: ${message}`);
+			});
+		}, 60_000);
+		this.sweepTimer.unref();
+	}
+
+	close(): void {
+		clearInterval(this.sweepTimer);
+	}
+
+	acquire(session: Session): void {
+		this.activeConnections.set(session.id, (this.activeConnections.get(session.id) ?? 0) + 1);
+	}
+
+	release(session: Session): void {
+		const count = this.activeConnections.get(session.id) ?? 0;
+		if (count <= 1) {
+			this.activeConnections.delete(session.id);
+		} else {
+			this.activeConnections.set(session.id, count - 1);
+		}
+	}
+
+	private isActive(session: Session): boolean {
+		return (this.activeConnections.get(session.id) ?? 0) > 0;
+	}
+
+	hasActiveConnections(session: Session): boolean {
+		return this.isActive(session);
+	}
+
+	async isReachable(session: Session, attempts = 3): Promise<boolean> {
+		for (let attempt = 0; attempt < attempts; attempt++) {
+			if (await isPortOpen(session.host, session.port)) {
+				return true;
+			}
+			if (attempt < attempts - 1) {
+				await delay(200);
+			}
+		}
+		return false;
+	}
 
 	async prepare(request: SessionRequest, token: string): Promise<Session> {
 		return this.enqueue(() => this.prepareExclusive(request, token));
@@ -46,7 +98,12 @@ export class SessionManager {
 
 	get(id: string): Session | undefined {
 		const session = this.sessions.get(id);
-		if (!session || isExpired(session)) {
+		if (!session) {
+			return undefined;
+		}
+		// An expired session with live tunnels stays valid so an ongoing VS Code
+		// window is not disturbed; cleanup happens once it becomes idle.
+		if (isExpired(session) && !this.isActive(session)) {
 			return undefined;
 		}
 		return session;
@@ -81,25 +138,29 @@ export class SessionManager {
 			this.log(`authorization denied for target '${request.target}'${decision.reason ? `: ${decision.reason}` : ''}`);
 			throw new AuthorizationError(403, 'target is not authorized');
 		}
-		if (!decision.subject) {
-			throw new AuthorizationError(503, 'authorization decision is missing subject');
+
+		const rawSubject = decision.subject?.trim();
+		const subject = rawSubject || DEFAULT_SUBJECT;
+		if (!rawSubject) {
+			this.log(`authorization decision for target '${request.target}' has no subject; defaulting to '${DEFAULT_SUBJECT}'`);
 		}
 
-		const subject = decision.subject;
-		const expiresAt = decision.ttlSeconds ? Date.now() + decision.ttlSeconds * 1000 : undefined;
+		// An authz-provided TTL wins; otherwise use the gateway's fallback so
+		// sessions without an explicit TTL are still cleaned up eventually.
+		const ttlSeconds = decision.ttlSeconds ?? this.config.sessionTtlSeconds;
+		const expiresAt = ttlSeconds > 0 ? Date.now() + ttlSeconds * 1000 : undefined;
 		const key = sessionKey(request, subject, container.uri);
 		const existing = this.sessionsByKey.get(key);
 		if (existing
 			&& existing.subject === subject
 			&& existing.uri === container.uri
-			&& !isExpired(existing)
+			&& (!isExpired(existing) || this.isActive(existing))
 			&& await isPortOpen(existing.host, existing.port)) {
+			this.log(`session ${existing.id} reused for target '${request.target}' (client ${request.clientSessionId}, subject ${subject})`);
 			return existing;
 		}
 		if (existing) {
-			this.sessions.delete(existing.id);
-			this.sessionsByKey.delete(key);
-			this.usedPorts.delete(existing.port);
+			await this.removeSession(existing, isExpired(existing) ? 'expired' : 'target-unreachable');
 		}
 
 		return this.createSession(request, container, subject, expiresAt, key);
@@ -112,12 +173,15 @@ export class SessionManager {
 		expiresAt: number | undefined,
 		key: string,
 	): Promise<Session> {
-		const port = await this.allocatePort(container.address);
-		const connectionToken = randomToken().toUpperCase();
-		const sessionId = randomToken(16);
+		let port: number | undefined;
+		let pid: number | undefined;
+		let controlFile: string | undefined;
+		let connectionToken = randomToken().toUpperCase();
+		let sessionId = randomToken(16);
 
 		try {
 			if (this.config.prepareCommand) {
+				port = await this.allocatePort(container.address);
 				this.log(`preparing target '${request.target}' (${container.name}, commit ${request.commit}, port ${port})`);
 				const result = await container.exec(['sh', '-c', this.config.prepareCommand], {
 					env: {
@@ -132,25 +196,51 @@ export class SessionManager {
 				if (result.exitCode !== 0) {
 					throw new Error(`prepare command failed with exit code ${result.exitCode}: ${result.stdout.trim().slice(-500)}`);
 				}
+				await waitForPort(container.address, port, this.config.readyTimeoutMs);
 			} else {
-				await this.installer.ensureServer(container, {
-					commit: request.commit,
-					quality: request.quality,
-					port,
-					connectionToken,
-					sessionId,
-				});
+				const keyHash = createHash('sha256').update(key).digest('hex').slice(0, 32);
+				controlFile = this.installer.controlFile(keyHash);
+				const control = await this.installer.loadControl(container, controlFile).catch(() => undefined);
+				let reused = false;
+				if (control
+					&& control.commit === request.commit
+					&& control.quality === request.quality
+					&& control.subject === subject
+					&& control.uri === container.uri) {
+					try {
+						reused = await isPortOpen(container.address, control.port)
+							&& await this.installer.isPidAlive(container, control.pid);
+					} catch {
+						reused = false;
+					}
+					if (reused) {
+						port = control.port;
+						pid = control.pid;
+						connectionToken = control.token;
+						sessionId = control.sessionId;
+						this.log(`reusing target server ${sessionId} on ${container.address}:${port}`);
+					}
+				}
+				if (!reused) {
+					const started = await this.installer.ensureServer(container, {
+						commit: request.commit,
+						quality: request.quality,
+						connectionToken,
+						sessionId,
+						subject,
+						uri: container.uri,
+						controlFile,
+						portStart: this.config.dynamicPort.start,
+						portEnd: this.config.dynamicPort.end,
+						reconnectionGraceTimeSeconds: this.config.reconnectionGraceTimeSeconds,
+					});
+					port = started.port;
+					pid = started.pid;
+				}
 			}
 
-			try {
-				await waitForPort(container.address, port, this.config.readyTimeoutMs);
-			} catch (err) {
-				if (!this.config.prepareCommand) {
-					const log = await this.installer.readLog(container, sessionId).catch(() => '');
-					const message = err instanceof Error ? err.message : String(err);
-					throw new Error(`${message}\nserver log:\n${log.slice(-2000)}`, { cause: err });
-				}
-				throw err;
+			if (port === undefined) {
+				throw new Error('session did not get a target port');
 			}
 
 			const session: Session = {
@@ -163,33 +253,92 @@ export class SessionManager {
 				subject,
 				uri: container.uri,
 				expiresAt,
+				pid,
+				controlFile,
+				container,
 			};
 			this.sessions.set(session.id, session);
 			this.sessionsByKey.set(key, session);
 			this.log(`session ${session.id} ready: ${container.name} (${session.host}:${session.port}, client ${session.clientSessionId}, subject ${session.subject})`);
 			return session;
 		} catch (err) {
-			this.usedPorts.delete(port);
+			if (this.config.prepareCommand && port !== undefined) {
+				this.releasePort(container.address, port);
+			}
 			throw err;
 		}
 	}
 
 	private async allocatePort(host: string): Promise<number> {
 		const start = this.config.targetPort;
+		const used = this.usedPortsFor(host);
 		for (let offset = 0; offset < 100; offset++) {
 			const port = start + offset;
-			if (this.usedPorts.has(port) || await isPortOpen(host, port)) {
+			if (used.has(port) || await isPortOpen(host, port)) {
 				continue;
 			}
-			this.usedPorts.add(port);
+			used.add(port);
 			return port;
 		}
 		throw new Error(`no free target port in range ${start}-${start + 99} on ${host}`);
 	}
+
+	private usedPortsFor(host: string): Set<number> {
+		let ports = this.usedPorts.get(host);
+		if (!ports) {
+			ports = new Set();
+			this.usedPorts.set(host, ports);
+		}
+		return ports;
+	}
+
+	private releasePort(host: string, port: number): void {
+		const ports = this.usedPorts.get(host);
+		if (!ports) {
+			return;
+		}
+		ports.delete(port);
+		if (ports.size === 0) {
+			this.usedPorts.delete(host);
+		}
+	}
+
+	private async removeSession(session: Session, reason: string): Promise<void> {
+		const key = sessionKey(session, session.subject, session.uri);
+		const known = this.sessions.get(session.id) === session || this.sessionsByKey.get(key) === session;
+		if (!known) {
+			return;
+		}
+		this.sessions.delete(session.id);
+		if (this.sessionsByKey.get(key) === session) {
+			this.sessionsByKey.delete(key);
+		}
+		this.releasePort(session.host, session.port);
+		this.log(`session ${session.id} removed (${reason}); released ${session.host}:${session.port}`);
+		if (session.controlFile !== undefined) {
+			// auto-shutdown may already have stopped the server; in that case only
+			// remove the control file and do not risk killing a reused pid.
+			const reachable = await isPortOpen(session.host, session.port);
+			try {
+				await this.installer.stopServer(session.container, session.controlFile, reachable ? session.pid : 0);
+			} catch (err) {
+				const message = err instanceof Error ? err.message : String(err);
+				this.log(`failed to stop target server for session ${session.id}: ${message}`);
+			}
+		}
+	}
+
+	private async sweepExpired(): Promise<void> {
+		for (const session of [...this.sessions.values()]) {
+			if (isExpired(session) && !this.isActive(session)) {
+				await this.removeSession(session, 'expired');
+			}
+		}
+	}
 }
 
 function sessionKey(request: SessionRequest, subject: string, uri: string): string {
-	return `${uri}\u0000${request.commit}\u0000${subject}\u0000${request.clientSessionId}`;
+	return `${uri}\u0000${request.commit}\u0000${request.quality}\u0000${subject}`;
 }
 
 function isExpired(session: Session): boolean {
@@ -222,4 +371,8 @@ async function waitForPort(host: string, port: number, timeoutMs: number): Promi
 		await new Promise(resolve => setTimeout(resolve, 200));
 	}
 	throw new Error(`target ${host}:${port} did not become ready within ${timeoutMs}ms`);
+}
+
+function delay(ms: number): Promise<void> {
+	return new Promise(resolve => setTimeout(resolve, ms));
 }

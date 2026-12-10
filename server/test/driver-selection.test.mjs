@@ -51,6 +51,10 @@ async function main() {
 		assert.equal(merged.port, 9090);
 		assert.equal(merged.host, '0.0.0.0');
 		assert.equal(merged.authzTimeoutMs, 2500);
+		assert.equal(merged.sessionTtlSeconds, 86400);
+		assert.equal(merged.wsHeartbeatIntervalMs, 30000);
+		assert.equal(merged.reconnectionGraceTimeSeconds, undefined);
+		assert.deepEqual(merged.dynamicPort, { start: 10000, end: 65535 });
 		assert.equal(merged.serverCacheDir, '/tmp/rwt-cache');
 		assert.equal(merged.serverDownloadTimeoutMs, 600000);
 		assert.equal(merged.publicUrl, undefined);
@@ -109,6 +113,34 @@ async function main() {
 		await assert.rejects(
 			() => loadConfig(['--config', writeConfig('bad-port.mjs', "export default { port: '9090' };")]),
 			/port/,
+		);
+		await assert.rejects(
+			() => loadConfig(['--config', writeConfig('bad-ttl.mjs', 'export default { sessionTtlSeconds: -1 };')]),
+			/sessionTtlSeconds/,
+		);
+		const noTtl = await loadConfig(['--config', writeConfig('no-ttl.mjs', 'export default { sessionTtlSeconds: 0 };')]);
+		assert.equal(noTtl.sessionTtlSeconds, 0);
+		const heartbeat = await loadConfig(['--config', writeConfig('heartbeat.mjs', 'export default { wsHeartbeatIntervalMs: 5000 };')]);
+		assert.equal(heartbeat.wsHeartbeatIntervalMs, 5000);
+		await assert.rejects(
+			() => loadConfig(['--config', writeConfig('bad-heartbeat.mjs', 'export default { wsHeartbeatIntervalMs: 0 };')]),
+			/wsHeartbeatIntervalMs/,
+		);
+		const grace = await loadConfig(['--config', writeConfig('grace.mjs', 'export default { reconnectionGraceTimeSeconds: 300 };')]);
+		assert.equal(grace.reconnectionGraceTimeSeconds, 300);
+		await assert.rejects(
+			() => loadConfig(['--config', writeConfig('bad-grace.mjs', 'export default { reconnectionGraceTimeSeconds: 0 };')]),
+			/reconnectionGraceTimeSeconds/,
+		);
+		const customRange = await loadConfig(['--config', writeConfig('range.mjs', 'export default { dynamicPort: { start: 20000 } };')]);
+		assert.deepEqual(customRange.dynamicPort, { start: 20000, end: 65535 });
+		await assert.rejects(
+			() => loadConfig(['--config', writeConfig('bad-range.mjs', 'export default { dynamicPort: { start: 20000, end: 10000 } };')]),
+			/dynamicPort/,
+		);
+		await assert.rejects(
+			() => loadConfig(['--config', writeConfig('bad-range-port.mjs', 'export default { dynamicPort: { start: 70000 } };')]),
+			/dynamicPort\.start/,
 		);
 		await assert.rejects(
 			() => loadConfig(['--config', writeConfig('custom-no-path.mjs', "export default { driver: { kind: 'nope' } };")]),

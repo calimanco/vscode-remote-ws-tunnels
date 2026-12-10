@@ -107,7 +107,7 @@ try {
 	await new Promise(resolve => setTimeout(resolve, 20));
 
 	assert.equal(prompts.length, 1, '401 should show one reload prompt');
-	assert.match(prompts[0].message, /unauthorized or expired/);
+	assert.match(prompts[0].message, /unauthorized, expired, or its server is no longer reachable/);
 	assert.deepEqual(prompts[0].actions, ['Reload Window']);
 	assert.deepEqual(commands, ['workbench.action.reloadWindow']);
 

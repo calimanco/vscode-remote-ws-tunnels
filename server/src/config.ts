@@ -22,6 +22,11 @@ const DEFAULT_DRIVER_CONFIGS: Record<string, Record<string, unknown>> = {
 
 const DEFAULT_SERVER_DOWNLOAD_URL_TEMPLATE = 'https://update.code.visualstudio.com/commit:${commit}/server-${platform}-${arch}/${quality}';
 
+export interface DynamicPortRange {
+	readonly start: number;
+	readonly end: number;
+}
+
 export interface GatewayConfig {
 	readonly driver: DriverSelection;
 	readonly host: string;
@@ -30,6 +35,10 @@ export interface GatewayConfig {
 	readonly authzUrl: string | undefined;
 	readonly authzToken: string | undefined;
 	readonly authzTimeoutMs: number;
+	readonly sessionTtlSeconds: number;
+	readonly wsHeartbeatIntervalMs: number;
+	readonly reconnectionGraceTimeSeconds: number | undefined;
+	readonly dynamicPort: DynamicPortRange;
 	readonly targetPort: number;
 	readonly prepareCommand: string | undefined;
 	readonly readyTimeoutMs: number;
@@ -50,6 +59,13 @@ export const DEFAULT_CONFIG: Record<string, unknown> = {
 	authzUrl: undefined,
 	authzToken: undefined,
 	authzTimeoutMs: 3_000,
+	sessionTtlSeconds: 86_400,
+	wsHeartbeatIntervalMs: 30_000,
+	reconnectionGraceTimeSeconds: undefined,
+	dynamicPort: {
+		start: 10_000,
+		end: 65_535,
+	},
 	targetPort: 33701,
 	prepareCommand: undefined,
 	readyTimeoutMs: 30_000,
@@ -169,6 +185,10 @@ function normalizeConfig(merged: Record<string, unknown>): GatewayConfig {
 		authzUrl: readOptionalString(merged.authzUrl, 'authzUrl'),
 		authzToken: readOptionalString(merged.authzToken, 'authzToken'),
 		authzTimeoutMs: readPositiveInt(merged.authzTimeoutMs, 3_000, 'authzTimeoutMs'),
+		sessionTtlSeconds: readNonNegativeInt(merged.sessionTtlSeconds, 86_400, 'sessionTtlSeconds'),
+		wsHeartbeatIntervalMs: readPositiveInt(merged.wsHeartbeatIntervalMs, 30_000, 'wsHeartbeatIntervalMs'),
+		reconnectionGraceTimeSeconds: readOptionalPositiveInt(merged.reconnectionGraceTimeSeconds, 'reconnectionGraceTimeSeconds'),
+		dynamicPort: normalizeDynamicPort(merged.dynamicPort),
 		targetPort: readPort(merged.targetPort, 33701, 'targetPort'),
 		prepareCommand: readOptionalString(merged.prepareCommand, 'prepareCommand'),
 		readyTimeoutMs: readPositiveInt(merged.readyTimeoutMs, 30_000, 'readyTimeoutMs'),
@@ -177,6 +197,21 @@ function normalizeConfig(merged: Record<string, unknown>): GatewayConfig {
 		serverDownloadTimeoutMs: readPositiveInt(merged.serverDownloadTimeoutMs, 600_000, 'serverDownloadTimeoutMs'),
 		serverInstallDir: readString(merged.serverInstallDir, '$HOME/.vscode-server', 'serverInstallDir'),
 	};
+}
+
+function normalizeDynamicPort(value: unknown): DynamicPortRange {
+	if (value === undefined || value === null) {
+		return { start: 10_000, end: 65_535 };
+	}
+	if (!isPlainObject(value)) {
+		throw new ConfigError("'dynamicPort' must be an object with 'start' and 'end'.");
+	}
+	const start = readPort(value.start, 10_000, 'dynamicPort.start');
+	const end = readPort(value.end, 65_535, 'dynamicPort.end');
+	if (start > end) {
+		throw new ConfigError("'dynamicPort.start' must not exceed 'dynamicPort.end'.");
+	}
+	return { start, end };
 }
 
 function normalizeDriver(value: unknown): DriverSelection {
@@ -259,6 +294,26 @@ function readOptionalString(value: unknown, name: string): string | undefined {
 function readPositiveInt(value: unknown, fallback: number, name: string): number {
 	if (value === undefined || value === null) {
 		return fallback;
+	}
+	if (typeof value !== 'number' || !Number.isInteger(value) || value <= 0) {
+		throw new ConfigError(`'${name}' must be a positive integer.`);
+	}
+	return value;
+}
+
+function readNonNegativeInt(value: unknown, fallback: number, name: string): number {
+	if (value === undefined || value === null) {
+		return fallback;
+	}
+	if (typeof value !== 'number' || !Number.isInteger(value) || value < 0) {
+		throw new ConfigError(`'${name}' must be a non-negative integer.`);
+	}
+	return value;
+}
+
+function readOptionalPositiveInt(value: unknown, name: string): number | undefined {
+	if (value === undefined || value === null) {
+		return undefined;
 	}
 	if (typeof value !== 'number' || !Number.isInteger(value) || value <= 0) {
 		throw new ConfigError(`'${name}' must be a positive integer.`);

@@ -34,7 +34,7 @@
           "type": "array",
           "scope": "application",
           "default": [],
-          "description": "Remote connections served by WebSocket tunnels. Each entry maps a remote authority prefix to a gateway; the target is the authority host after '+'. Sessions are prepared per client and each VS Code connection is tunneled through the gateway. Changes require a window reload.",
+          "description": "Remote connections served by WebSocket tunnels. Each entry maps a remote authority prefix to a gateway; the target is the authority host after '+'. Sessions are shared per target, commit, and authorization subject, so multiple VS Code windows reuse one backend server. Each VS Code connection is tunneled through the gateway. Changes require a window reload.",
           "items": {
             "type": "object",
             "required": [
