@@ -33,6 +33,11 @@ export class AuthorizationError extends Error {
 
 const MAX_RESOURCE_BYTES = 16 * 1024;
 
+// Tenant used when authorization is disabled or an allow decision does not
+// carry a subject. External authorizers should return a stable subject for
+// multi-tenant deployments.
+export const DEFAULT_SUBJECT = 'public';
+
 export function createAuthorizer(config: GatewayConfig, log: Log): Authorizer {
 	if (!config.authzUrl) {
 		log('WARNING: AUTHZ_URL is not set; external authorization is disabled and all targets are allowed');
@@ -54,7 +59,7 @@ export function createAuthorizer(config: GatewayConfig, log: Log): Authorizer {
 
 export class AllowAllAuthorizer implements Authorizer {
 	async authorize(): Promise<AuthorizationDecision> {
-		return { allow: true, subject: 'authz-disabled' };
+		return { allow: true, subject: DEFAULT_SUBJECT };
 	}
 }
 
@@ -150,11 +155,11 @@ function parseDecision(payload: unknown): AuthorizationDecision {
 		return { allow: false, reason };
 	}
 
-	const subject = typeof record.subject === 'string' ? record.subject.trim() : '';
-	if (!subject) {
-		throw new AuthorizationError(503, "authorization decision 'allow' requires 'subject'");
+	if (record.subject !== undefined && record.subject !== null && typeof record.subject !== 'string') {
+		throw new AuthorizationError(503, "authorization decision 'subject' must be a string");
 	}
-	return { allow: true, subject, ttlSeconds: readTtl(record.ttlSeconds), reason };
+	const subject = typeof record.subject === 'string' ? record.subject.trim() : '';
+	return { allow: true, subject: subject || undefined, ttlSeconds: readTtl(record.ttlSeconds), reason };
 }
 
 function readTtl(value: unknown): number | undefined {

@@ -10,16 +10,22 @@ async function main() {
 	await waitForGateway();
 
 	const first = await createSession('smoke-a');
-	const reused = await createSession('smoke-a');
-	assert.equal(reused.wsUrl, first.wsUrl, 'same clientSessionId must reuse the session');
-
-	const second = await createSession('smoke-b');
-	assert.notEqual(second.wsUrl, first.wsUrl, 'different clients must get separate sessions');
+	const reused = await createSession('smoke-b');
+	assert.equal(reused.wsUrl, first.wsUrl, 'same target/commit/quality/subject must reuse the session');
+	assert.equal(reused.connectionToken, first.connectionToken, 'a reused session shares the server connection token');
 
 	await echoSession(first.wsUrl);
-	await echoSession(second.wsUrl);
+	await echoSession(reused.wsUrl);
+	assert.equal(await checkStatus(first.wsUrl), 200, 'a live target must report healthy');
 
-	console.log(`smoke test passed: ${redact(first.wsUrl)} / ${redact(second.wsUrl)}`);
+	console.log(`smoke test passed: ${redact(first.wsUrl)}`);
+}
+
+async function checkStatus(wsUrl) {
+	const url = new URL(wsUrl);
+	url.protocol = url.protocol === 'wss:' ? 'https:' : 'http:';
+	url.pathname = `${url.pathname.replace(/\/+$/, '')}/status`;
+	return (await fetch(url)).status;
 }
 
 async function waitForGateway() {

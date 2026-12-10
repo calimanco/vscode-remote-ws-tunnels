@@ -63,6 +63,28 @@ Notes:
   `process.env`, `.json` cannot.
 - `default.config.mjs` uses `driver.kind: 'auto'` and no external authorization;
   do not use it unchanged in production.
+- Sessions are keyed by target, commit, quality, and subject; clients with the
+  same key share one VS Code Server. When authorization is disabled or omits
+  the subject, the gateway uses `public`.
+- `sessionTtlSeconds` (default `86400`) is the fallback session lifetime when
+  authz does not return `ttlSeconds`; set it to `0` to disable the fallback.
+  Expiry only removes idle sessions: active gateway connections are never
+  force-closed by the TTL.
+- The built-in installer starts code-server with
+  `--port=<dynamicPort.start>-<dynamicPort.end>` (default `10000-65535`) and
+  writes `<serverInstallDir>/.rwt/<key>.json` containing the actual port,
+  token, and pid (mode `600`). Keep the range allowed by your
+  NetworkPolicy/firewall. A gateway restart adopts the running server from this
+  file; TTL cleanup kills the pid and removes the file. `targetPort` is only
+  used by the `prepareCommand` test hook.
+- The gateway sends a WebSocket ping every `wsHeartbeatIntervalMs` (default
+  `30000`) and terminates a tunnel that misses a pong; target TCP sockets also
+  enable OS keepalive. This detects a missing app or host/network failure, but
+  not a hung server process whose kernel still acknowledges TCP.
+- `reconnectionGraceTimeSeconds` is passed to code-server as
+  `--reconnection-grace-time`; when unset the server default is used
+  (currently 10800s). A target server restart is required for changes to take
+  effect.
 - Do not commit real tokens. Prefer `process.env` or a mounted secret.
 - `driver.configs` is keyed by driver kind. Custom drivers require
   `driver.kind`, `driver.path`, and their own `driver.configs[kind]` section.
@@ -82,6 +104,13 @@ Health check:
 ```bash
 curl http://127.0.0.1:8080/health
 ```
+
+The extension's post-disconnect status check is
+`GET /tunnel/<id>/status?token=<wsToken>`:
+
+- `200` — the session is valid; active sessions are not port-probed;
+- `401` — session missing, expired, or token mismatch;
+- `410` — no active tunnel and the target port is unreachable after three probes.
 
 ## Kubernetes RBAC
 

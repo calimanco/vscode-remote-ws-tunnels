@@ -4,13 +4,23 @@ import type { RawData } from 'ws';
 
 type Log = (message: string, ...args: unknown[]) => void;
 
-export function relayWebSocket(ws: WebSocket, host: string, port: number, log: Log): void {
+export function relayWebSocket(ws: WebSocket, host: string, port: number, log: Log, onFinished?: () => void): void {
 	const socket = net.createConnection({ host, port });
 	socket.setNoDelay(true);
+	// Detect a dead target host/network at the OS level. This does not detect a
+	// hung application process whose kernel still acknowledges TCP.
+	socket.setKeepAlive(true, 30_000);
 
 	let connected = false;
+	let finished = false;
 	const pending: Buffer[] = [];
 
+	const finish = () => {
+		if (!finished) {
+			finished = true;
+			onFinished?.();
+		}
+	};
 	const closeSocket = () => {
 		if (!socket.destroyed) {
 			socket.destroy();
@@ -47,14 +57,22 @@ export function relayWebSocket(ws: WebSocket, host: string, port: number, log: L
 		}
 	});
 	socket.on('error', (err) => {
+		finish();
 		log(`target connection error: ${err.message}`);
 		closeWebSocket(1011, 'target connection error');
 	});
 	socket.on('close', () => {
+		finish();
 		closeWebSocket(1000, 'target closed');
 	});
-	ws.on('close', closeSocket);
-	ws.on('error', closeSocket);
+	ws.on('close', () => {
+		finish();
+		closeSocket();
+	});
+	ws.on('error', () => {
+		finish();
+		closeSocket();
+	});
 }
 
 function toBuffer(data: RawData): Buffer {

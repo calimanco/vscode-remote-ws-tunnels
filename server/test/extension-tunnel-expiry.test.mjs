@@ -15,6 +15,7 @@ fs.writeFileSync(
 );
 
 const serverSockets = [];
+let statusCode = 401;
 const wss = new WebSocketServer({ noServer: true });
 const server = http.createServer(async (req, res) => {
 	if (req.method === 'POST' && req.url === '/v1/sessions') {
@@ -34,8 +35,8 @@ const server = http.createServer(async (req, res) => {
 		return;
 	}
 	if (req.method === 'GET' && req.url?.startsWith('/tunnel/test-session/status')) {
-		res.writeHead(401, { 'content-type': 'application/json' });
-		res.end(JSON.stringify({ error: 'unauthorized' }));
+		res.writeHead(statusCode, { 'content-type': 'application/json' });
+		res.end(JSON.stringify({ error: statusCode === 410 ? 'target unreachable' : 'unauthorized' }));
 		return;
 	}
 	res.writeHead(404);
@@ -147,7 +148,19 @@ try {
 	assert.deepEqual(prompts[0].actions, ['Reload Window']);
 	assert.deepEqual(commands, ['workbench.action.reloadWindow']);
 
-	console.log('extension tunnel expiry prompt test passed');
+	statusCode = 410;
+	const resolvedGone = await resolver.resolve('example+demo');
+	const serverGone = await resolvedGone.makeConnection();
+	void serverGone;
+	await new Promise(resolve => setTimeout(resolve, 50));
+	serverSockets[serverSockets.length - 1].close(1000, 'server closed');
+	await new Promise(resolve => setTimeout(resolve, 150));
+
+	assert.equal(prompts.length, 2, 'a server close with 410 status should prompt');
+	assert.deepEqual(prompts[1].actions, ['Reload Window']);
+	assert.deepEqual(commands, ['workbench.action.reloadWindow', 'workbench.action.reloadWindow']);
+
+	console.log('extension tunnel expiry/gone prompt test passed');
 } finally {
 	Module._load = originalLoad;
 	for (const socket of serverSockets) {

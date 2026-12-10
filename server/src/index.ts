@@ -8,6 +8,7 @@ import { loadConfig } from './config';
 import type { GatewayConfig } from './config';
 import { createDriver } from './drivers';
 import type { ContainerDriver, TargetEndpoint } from './drivers';
+import { attachHeartbeat } from './heartbeat';
 import { relayWebSocket } from './relay';
 import { ServerInstaller } from './serverInstaller';
 import { SessionManager } from './sessions';
@@ -63,6 +64,7 @@ async function start(): Promise<void> {
 
 	const shutdown = (signal: string): void => {
 		log(`received ${signal}; shutting down`);
+		sessions.close();
 		wss.close();
 		server.close(() => process.exit(0));
 		setTimeout(() => process.exit(1), 5000).unref();
@@ -86,6 +88,10 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
 			const token = url.searchParams.get('token') ?? '';
 			if (!session || !safeEqual(token, session.wsToken)) {
 				throw new HttpError(401, 'unauthorized');
+			}
+			if (!sessions.hasActiveConnections(session) && !await sessions.isReachable(session, 3)) {
+				log(`tunnel ${session.id} status: target ${session.host}:${session.port} is unreachable`);
+				throw new HttpError(410, 'target server is not reachable');
 			}
 			sendJson(res, 200, { ok: true });
 			return;
@@ -161,8 +167,18 @@ async function handleUpgrade(req: IncomingMessage, socket: Duplex, head: Buffer)
 	}
 
 	wss.handleUpgrade(req, socket, head, (ws) => {
+		attachHeartbeat(ws, config.wsHeartbeatIntervalMs);
+		sessions.acquire(session);
+		let released = false;
+		const release = () => {
+			if (!released) {
+				released = true;
+				sessions.release(session);
+			}
+		};
+		ws.once('close', release);
 		log(`tunnel ${session.id} connected -> ${endpoint.address}:${session.port}`);
-		relayWebSocket(ws, endpoint.address, session.port, log);
+		relayWebSocket(ws, endpoint.address, session.port, log, release);
 	});
 }
 

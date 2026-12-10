@@ -53,7 +53,9 @@ export default {
 	// Required behind Ingress/TLS; if omitted, inferred from Host and x-forwarded-proto.
 	publicUrl: undefined,
 
-	// External authorization webhook. If omitted, all targets are allowed (dev only).
+	// External authorization webhook. If omitted, all targets are allowed (dev only)
+	// and sessions use subject 'public'. An allow decision without a subject also
+	// defaults to 'public'; return a stable subject for multi-tenant deployments.
 	authzUrl: undefined,
 	// Gateway-to-authz credential. The end user's token is never configured here;
 	// it comes from the request Authorization header.
@@ -62,7 +64,30 @@ export default {
 	// Timeout for the authz request; failures are closed (503).
 	authzTimeoutMs: 3000,
 
-	// First target-container port; up to 100 ports are scanned.
+	// Fallback session lifetime in seconds when authz does not return ttlSeconds.
+	// Expiry only removes idle sessions; sessions with active gateway connections
+	// are never closed by this TTL. 0 disables the fallback.
+	sessionTtlSeconds: 86400,
+
+	// WebSocket ping interval for app↔gateway tunnels. A missed pong by the next
+	// tick terminates the tunnel; must be a positive integer.
+	wsHeartbeatIntervalMs: 30000,
+
+	// Reconnection grace in seconds passed to code-server as
+	// --reconnection-grace-time. Unset uses the server default (currently
+	// 10800s). Requires a target server restart to take effect.
+	reconnectionGraceTimeSeconds: undefined,
+
+	// Port range the built-in installer passes to code-server (--port=start-end).
+	// The server picks a free port in this range; the actual port is recorded in
+	// the target control file. Make sure your NetworkPolicy allows this range.
+	dynamicPort: {
+		start: 10000,
+		end: 65535,
+	},
+
+	// Legacy port range for the prepareCommand test hook. The built-in installer
+	// starts code-server with --port=start-end and records the actual port in .rwt/.
 	targetPort: 33701,
 
 	// Test hook: replaces the built-in VS Code Server installer.
