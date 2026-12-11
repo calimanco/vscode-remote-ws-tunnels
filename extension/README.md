@@ -1,24 +1,21 @@
 # Remote WS Tunnels
 
-Languages: English (README.md) | 简体中文 (README.zh-CN.md)
+Languages: English (README.en.md) | 简体中文 (README.md)
 
-Connect VS Code remote windows to target containers through a configured
-WebSocket gateway.
+通过配置好的 WebSocket 网关，把 VS Code 远程窗口连接到目标容器。
 
-## Requirements
+## 环境要求
 
-- VS Code ^1.125.0.
-- A deployed and reachable RWT gateway.
-- A VS Code application whose `product.json` allows the proposed `resolvers`
-  API for this extension (see below).
+- VS Code ^1.125.0；
+- 已部署且可访问的 RWT 网关；
+- 在 `product.json` 中放行 proposed `resolvers` API 的 VS Code 应用（见下文）。
 
-## Enabling the proposed `resolvers` API
+## 启用 proposed `resolvers` API
 
-This extension declares `enabledApiProposals: ["resolvers"]`. VS Code only
-enables it when the application's `product.json` allows it.
+本扩展在 `enabledApiProposals` 中声明了 `resolvers`，VS Code 只有在应用的
+`product.json` 放行时才会启用它。
 
-Add the extension ID to `extensionEnabledApiProposals` in the app's
-`product.json` (`appRoot/product.json`), then restart the app:
+在应用的 `product.json`（`appRoot/product.json`）中加入：
 
 ```json
 "extensionEnabledApiProposals": {
@@ -26,23 +23,23 @@ Add the extension ID to `extensionEnabledApiProposals` in the app's
 }
 ```
 
-If the key already exists, merge this entry into it.
+如果已有 `extensionEnabledApiProposals`，将该项合并进去，不要覆盖其他配置。
+修改后需要重启应用。
 
-This is application configuration; no VS Code rebuild is required. If the app
-bundle is code-signed, editing `product.json` may require repackaging or
-re-signing the app.
+这是应用配置，不需要重新编译 VS Code。如果应用包已签名，修改
+`product.json` 后可能需要重新打包或重新签名。
 
-For local testing, launch the app with:
+本地测试可以使用：
 
 ```bash
 code --enable-proposed-api Linli.remote-ws-tunnels
 ```
 
-Use the executable of your VS Code application in place of `code`.
+请把 `code` 换成你的 VS Code 应用可执行文件。
 
-## Configuration
+## 配置
 
-Add one entry per prefix under `remoteWsTunnels.tunnels`:
+在 `remoteWsTunnels.tunnels` 中为每个 prefix 添加一项：
 
 ```json
 {
@@ -50,49 +47,47 @@ Add one entry per prefix under `remoteWsTunnels.tunnels`:
     {
       "prefix": "example",
       "address": "gateway.example.com:443",
-      "token": "<user token>",
+      "token": "<用户 token>",
       "secure": true
     }
   ]
 }
 ```
 
-| Field | Description |
+| 字段 | 说明 |
 |---|---|
-| `prefix` | Remote authority prefix, for example `example`. |
-| `address` | Gateway base URL or host; bare hosts use http/https based on `secure`. |
-| `token` | Optional user token for gateway authorization. |
-| `secure` | Use https/wss when `address` has no scheme. |
+| `prefix` | 远程 authority 前缀，例如 `example`。 |
+| `address` | 网关基础 URL 或主机名；不带协议时由 `secure` 决定 http/https。 |
+| `token` | 可选的网关鉴权用户 token。 |
+| `secure` | `address` 未指定协议时使用 https/wss。 |
 
-The target is taken from the remote authority: everything after `+` is passed
-to the gateway as the target address.
+目标地址取自远程 authority：`+` 后面的内容会作为 target 传给网关。
 
-Changes to this setting require reloading the window.
+修改该配置后需要重载窗口。
 
-## Usage
+## 使用
 
-Open a remote authority in the form `<prefix>+<target>`:
+远程 authority 使用 `<prefix>+<target>` 形式：
 
 ```text
 vscode-remote://example+10.244.0.10/path
 ```
 
-For example:
+例如：
 
 ```bash
 code --remote example+10.244.0.10 /workspace
 ```
 
-Direct CLI/URI opening works once the extension is active; for a reliable cold
-start, use the command below. A static `onResolveRemoteAuthority` event can be
-added for a fixed prefix if needed.
+直接使用 CLI/URI 打开时，需要扩展已经激活；要保证冷启动可靠，请使用下面的
+命令方式。如有固定 prefix，也可以自行添加静态 `onResolveRemoteAuthority` 事件。
 
-The `+` is required: VS Code routes `<prefix>+<target>` authorities to the
-registered resolver. Everything after the first `+` is the target.
+`+` 是必需的：VS Code 通过 `<prefix>+<target>` 将 authority 路由到已注册的
+resolver；第一个 `+` 之后的内容就是 target。
 
-### Command Palette
+### 命令面板
 
-Run `Remote WS Tunnels: Open Remote Folder`, then enter one of:
+运行 `Remote WS Tunnels: Open Remote Folder`，输入以下任一形式：
 
 ```text
 example+10.244.0.10
@@ -100,30 +95,29 @@ vscode-remote://example+10.244.0.10
 vscode-remote://example+10.244.0.10/workspace
 ```
 
-The prefix must match a configured tunnel. If no path is provided, `/` is
-opened. Other extensions can invoke the command with the same string:
+prefix 必须是已配置的 tunnel。未提供路径时默认打开 `/`。其他扩展也可以通过
+命令调用：
 
 ```ts
 await vscode.commands.executeCommand('remoteWsTunnels.open', 'example+10.244.0.10');
 ```
 
-## Security
+## 安全
 
-- The token is a user credential stored in your settings; do not share it.
-- Use TLS (`secure: true` or an `https/wss` address) outside local development.
-- The extension does not send telemetry.
+- token 是用户凭证，保存在设置中；不要共享；
+- 非本地开发环境应使用 TLS（`secure: true` 或 `https/wss` 地址）；
+- 扩展不上报遥测数据。
 
-## Install
+## 安装
 
-Install the provided VSIX from the Extensions view (“Install from VSIX”), or:
+在扩展视图中选择 “Install from VSIX” 安装提供的 VSIX，或执行：
 
 ```bash
 code --install-extension remote-ws-tunnels-<version>.vsix
 ```
 
-On macOS, if `code` is not on your `PATH`, run
-`Shell Command: Install 'code' command in PATH` from the Command Palette, or
-use the bundled CLI directly:
+macOS 上如果 `code` 不在 `PATH` 中，可以在命令面板运行
+`Shell Command: Install 'code' command in PATH`，或直接使用应用自带的 CLI：
 
 ```bash
 "/Applications/Visual Studio Code.app/Contents/Resources/app/bin/code" \

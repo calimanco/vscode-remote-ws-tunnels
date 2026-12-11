@@ -9,7 +9,13 @@ const requireFromHere = createRequire(import.meta.url);
 const { loadConfig } = requireFromHere('../out/config.js');
 const { createDriver } = requireFromHere('../out/drivers/factory.js');
 
-const fixture = path.resolve(path.dirname(fileURLToPath(import.meta.url)), 'fixtures/custom-driver.cjs');
+const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+const fixture = path.join(repoRoot, 'server/test/fixtures/custom-driver.cjs');
+const dockerDriver = path.join(repoRoot, 'server/out/drivers/docker.js');
+const kubernetesDriver = path.join(repoRoot, 'server/out/drivers/kubernetes.js');
+
+const DOCKER = JSON.stringify(dockerDriver);
+const KUBERNETES = JSON.stringify(kubernetesDriver);
 
 async function main() {
 	const configDir = fs.mkdtempSync(path.join(os.tmpdir(), 'rwt-config-'));
@@ -20,23 +26,40 @@ async function main() {
 	};
 
 	try {
-		const defaults = await loadConfig(['--config', writeConfig('empty.mjs', 'export default {};')]);
-		assert.equal(defaults.driver.kind, 'auto');
-		assert.deepEqual(defaults.driver.configs.kubernetes.namespaces, []);
-		assert.equal(defaults.driver.configs.docker.socket, '/var/run/docker.sock');
+		await assert.rejects(
+			() => loadConfig(['--config', writeConfig('empty.mjs', 'export default {};')]),
+			/driver\.kind/,
+		);
+
+		const defaults = await loadConfig(['--config', writeConfig('docker-path.mjs', `export default { driver: { kind: ${DOCKER} } };`)]);
+		assert.equal(defaults.driver.kind, dockerDriver);
+		assert.deepEqual(defaults.driver.options, {});
 		assert.equal(defaults.host, '0.0.0.0');
 		assert.equal(defaults.port, 8080);
 		assert.equal(defaults.targetPort, 33701);
 		assert.equal(defaults.publicUrl, undefined);
 		assert.equal(defaults.authzUrl, undefined);
 
+		// A bare name is not resolved to a bundled driver; kind is a path.
+		await assert.rejects(
+			() => loadConfig(['--config', writeConfig('bare-name.mjs', "export default { driver: { kind: 'docker' } };")]),
+			/does not exist/,
+		);
+
+		const relativeKind = path.relative(configDir, dockerDriver);
+		const relative = await loadConfig([
+			'--config',
+			writeConfig('relative.mjs', `export default { driver: { kind: ${JSON.stringify(relativeKind)} } };`),
+		]);
+		assert.equal(relative.driver.kind, dockerDriver, 'relative driver paths resolve against the config file');
+
 		const mergedFile = writeConfig('merged.mjs', `
 			export default {
 				driver: {
-					kind: 'kubernetes',
-					configs: {
-						kubernetes: { namespaces: ['team-a', 'team-b'] },
-					},
+					kind: ${KUBERNETES},
+					namespaces: ['team-a', 'team-b'],
+					container: 'app',
+					context: 'ctx',
 				},
 				port: 9090,
 				authzUrl: 'http://authz.test/authorize',
@@ -45,9 +68,12 @@ async function main() {
 			};
 		`);
 		const merged = await loadConfig(['--config', mergedFile]);
-		assert.equal(merged.driver.kind, 'kubernetes');
-		assert.deepEqual(merged.driver.configs.kubernetes.namespaces, ['team-a', 'team-b']);
-		assert.equal(merged.driver.configs.docker.socket, '/var/run/docker.sock');
+		assert.equal(merged.driver.kind, kubernetesDriver);
+		assert.deepEqual(merged.driver.options, {
+			namespaces: ['team-a', 'team-b'],
+			container: 'app',
+			context: 'ctx',
+		});
 		assert.equal(merged.port, 9090);
 		assert.equal(merged.host, '0.0.0.0');
 		assert.equal(merged.authzTimeoutMs, 2500);
@@ -59,50 +85,56 @@ async function main() {
 		assert.equal(merged.serverDownloadTimeoutMs, 600000);
 		assert.equal(merged.publicUrl, undefined);
 
-		const stringDriver = await loadConfig(['--config', writeConfig('string-driver.mjs', "export default { driver: 'docker' };")]);
-		assert.equal(stringDriver.driver.kind, 'docker');
-		assert.equal(stringDriver.driver.configs.docker.socket, '/var/run/docker.sock');
+		const stringDriver = await loadConfig(['--config', writeConfig('string-driver.mjs', `export default { driver: ${DOCKER} };`)]);
+		assert.equal(stringDriver.driver.kind, dockerDriver);
+		assert.deepEqual(stringDriver.driver.options, {});
 
-		const equalsForm = await loadConfig([`--config=${writeConfig('equals.mjs', 'export default { port: 8081 };')}`]);
+		const equalsForm = await loadConfig([
+			`--config=${writeConfig('equals.mjs', `export default { driver: { kind: ${DOCKER} }, port: 8081 };`)}`,
+		]);
 		assert.equal(equalsForm.port, 8081);
 
 		const fromCommonJs = await loadConfig(['--config', writeConfig('config.js', `
 			module.exports = {
 				port: 8082,
 				driver: {
-					kind: 'kubernetes',
-					configs: { kubernetes: { namespaces: ['js-ns'] } },
+					kind: ${KUBERNETES},
+					namespaces: ['js-ns'],
 				},
 			};
 		`)]);
 		assert.equal(fromCommonJs.port, 8082);
-		assert.deepEqual(fromCommonJs.driver.configs.kubernetes.namespaces, ['js-ns']);
+		assert.deepEqual(fromCommonJs.driver.options, { namespaces: ['js-ns'] });
 
 		const fromJson = await loadConfig(['--config', writeConfig('config.json', JSON.stringify({
 			port: 8083,
 			driver: {
-				kind: 'kubernetes',
-				configs: { kubernetes: { namespaces: ['json-ns'] } },
+				kind: kubernetesDriver,
+				namespaces: ['json-ns'],
 			},
 		}))]);
 		assert.equal(fromJson.port, 8083);
-		assert.deepEqual(fromJson.driver.configs.kubernetes.namespaces, ['json-ns']);
+		assert.deepEqual(fromJson.driver.options, { namespaces: ['json-ns'] });
 		assert.equal(fromJson.host, '0.0.0.0');
 
+		// Every non-kind driver field is passed through untouched; the gateway
+		// does not validate or restrict them.
 		const customFile = await loadConfig(['--config', writeConfig('custom.mjs', `
 			export default {
 				driver: {
-					kind: 'custom-test',
-					path: ${JSON.stringify(fixture)},
-					configs: {
-						'custom-test': { foo: 'bar' },
-					},
+					kind: ${JSON.stringify(fixture)},
+					foo: 'bar',
+					nested: { list: [1, 2], flag: true },
+					legacyPath: 'x',
 				},
 			};
 		`)]);
-		assert.equal(customFile.driver.kind, 'custom-test');
-		assert.equal(customFile.driver.path, fixture);
-		assert.deepEqual(customFile.driver.configs['custom-test'], { foo: 'bar' });
+		assert.equal(customFile.driver.kind, fixture);
+		assert.deepEqual(customFile.driver.options, {
+			foo: 'bar',
+			nested: { list: [1, 2], flag: true },
+			legacyPath: 'x',
+		});
 
 		await assert.rejects(() => loadConfig([]), /--config/);
 		await assert.rejects(() => loadConfig(['--config']), /requires a value/);
@@ -111,48 +143,44 @@ async function main() {
 			/default-export an object/,
 		);
 		await assert.rejects(
-			() => loadConfig(['--config', writeConfig('bad-port.mjs', "export default { port: '9090' };")]),
+			() => loadConfig(['--config', writeConfig('bad-port.mjs', `export default { driver: { kind: ${DOCKER} }, port: '9090' };`)]),
 			/port/,
 		);
 		await assert.rejects(
-			() => loadConfig(['--config', writeConfig('bad-ttl.mjs', 'export default { sessionTtlSeconds: -1 };')]),
+			() => loadConfig(['--config', writeConfig('bad-ttl.mjs', `export default { driver: { kind: ${DOCKER} }, sessionTtlSeconds: -1 };`)]),
 			/sessionTtlSeconds/,
 		);
-		const noTtl = await loadConfig(['--config', writeConfig('no-ttl.mjs', 'export default { sessionTtlSeconds: 0 };')]);
+		const noTtl = await loadConfig(['--config', writeConfig('no-ttl.mjs', `export default { driver: { kind: ${DOCKER} }, sessionTtlSeconds: 0 };`)]);
 		assert.equal(noTtl.sessionTtlSeconds, 0);
-		const heartbeat = await loadConfig(['--config', writeConfig('heartbeat.mjs', 'export default { wsHeartbeatIntervalMs: 5000 };')]);
+		const heartbeat = await loadConfig(['--config', writeConfig('heartbeat.mjs', `export default { driver: { kind: ${DOCKER} }, wsHeartbeatIntervalMs: 5000 };`)]);
 		assert.equal(heartbeat.wsHeartbeatIntervalMs, 5000);
 		await assert.rejects(
-			() => loadConfig(['--config', writeConfig('bad-heartbeat.mjs', 'export default { wsHeartbeatIntervalMs: 0 };')]),
+			() => loadConfig(['--config', writeConfig('bad-heartbeat.mjs', `export default { driver: { kind: ${DOCKER} }, wsHeartbeatIntervalMs: 0 };`)]),
 			/wsHeartbeatIntervalMs/,
 		);
-		const grace = await loadConfig(['--config', writeConfig('grace.mjs', 'export default { reconnectionGraceTimeSeconds: 300 };')]);
+		const grace = await loadConfig(['--config', writeConfig('grace.mjs', `export default { driver: { kind: ${DOCKER} }, reconnectionGraceTimeSeconds: 300 };`)]);
 		assert.equal(grace.reconnectionGraceTimeSeconds, 300);
 		await assert.rejects(
-			() => loadConfig(['--config', writeConfig('bad-grace.mjs', 'export default { reconnectionGraceTimeSeconds: 0 };')]),
+			() => loadConfig(['--config', writeConfig('bad-grace.mjs', `export default { driver: { kind: ${DOCKER} }, reconnectionGraceTimeSeconds: 0 };`)]),
 			/reconnectionGraceTimeSeconds/,
 		);
-		const customRange = await loadConfig(['--config', writeConfig('range.mjs', 'export default { dynamicPort: { start: 20000 } };')]);
+		const customRange = await loadConfig(['--config', writeConfig('range.mjs', `export default { driver: { kind: ${DOCKER} }, dynamicPort: { start: 20000 } };`)]);
 		assert.deepEqual(customRange.dynamicPort, { start: 20000, end: 65535 });
 		await assert.rejects(
-			() => loadConfig(['--config', writeConfig('bad-range.mjs', 'export default { dynamicPort: { start: 20000, end: 10000 } };')]),
+			() => loadConfig(['--config', writeConfig('bad-range.mjs', `export default { driver: { kind: ${DOCKER} }, dynamicPort: { start: 20000, end: 10000 } };`)]),
 			/dynamicPort/,
 		);
 		await assert.rejects(
-			() => loadConfig(['--config', writeConfig('bad-range-port.mjs', 'export default { dynamicPort: { start: 70000 } };')]),
+			() => loadConfig(['--config', writeConfig('bad-range-port.mjs', `export default { driver: { kind: ${DOCKER} }, dynamicPort: { start: 70000 } };`)]),
 			/dynamicPort\.start/,
 		);
 		await assert.rejects(
-			() => loadConfig(['--config', writeConfig('custom-no-path.mjs', "export default { driver: { kind: 'nope' } };")]),
-			/driver\.path/,
+			() => loadConfig(['--config', writeConfig('missing-driver.mjs', "export default { driver: { kind: './nope.cjs' } };")]),
+			/does not exist/,
 		);
 		await assert.rejects(
 			() => loadConfig(['--config', writeConfig('bad-kind.mjs', 'export default { driver: { kind: 123 } };')]),
 			/driver\.kind/,
-		);
-		await assert.rejects(
-			() => loadConfig(['--config', writeConfig('old-shape.mjs', "export default { driver: { kind: 'kubernetes', kubernetes: {} } };")]),
-			/Unknown driver field 'kubernetes'/,
 		);
 		await assert.rejects(
 			() => loadConfig(['--config', writeConfig('config.txt', 'export default {};')]),
@@ -172,17 +200,16 @@ async function main() {
 
 	const docker = await createDriver({
 		driver: {
-			kind: 'docker',
-			configs: { docker: { socket: '/var/run/docker.sock' } },
+			kind: dockerDriver,
+			options: { socket: '/var/run/docker.sock' },
 		},
 	}, () => { });
 	assert.equal(docker.kind, 'docker');
 
 	const custom = await createDriver({
 		driver: {
-			kind: 'custom-test',
-			path: fixture,
-			configs: { 'custom-test': { foo: 'bar' } },
+			kind: fixture,
+			options: { foo: 'bar' },
 		},
 	}, () => { });
 	assert.equal(custom.kind, 'custom-test');

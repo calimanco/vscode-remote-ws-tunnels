@@ -1,24 +1,21 @@
 import * as os from 'node:os';
 import * as path from 'node:path';
+import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 
 export interface DriverSelection {
+	/**
+	 * Absolute path to the driver module. In the config file it is written as a
+	 * path; relative paths resolve against the config file.
+	 */
 	readonly kind: string;
-	readonly path?: string;
-	readonly configs: Readonly<Record<string, Readonly<Record<string, unknown>>>>;
+	/**
+	 * Every other `driver` field, passed to the driver unchanged: the gateway
+	 * does not validate or default them.
+	 */
+	readonly options: Readonly<Record<string, unknown>>;
 }
-
-const DEFAULT_DRIVER_CONFIGS: Record<string, Record<string, unknown>> = {
-	docker: {
-		socket: '/var/run/docker.sock',
-	},
-	kubernetes: {
-		namespaces: [],
-		container: undefined,
-		context: undefined,
-	},
-};
 
 const DEFAULT_SERVER_DOWNLOAD_URL_TEMPLATE = 'https://update.code.visualstudio.com/commit:${commit}/server-${platform}-${arch}/${quality}';
 
@@ -49,10 +46,8 @@ export interface GatewayConfig {
 }
 
 export const DEFAULT_CONFIG: Record<string, unknown> = {
-	driver: {
-		kind: 'auto',
-		configs: DEFAULT_DRIVER_CONFIGS,
-	},
+	// No `driver` default: the driver module path and its options are always
+	// taken from the config file, unchanged.
 	host: '0.0.0.0',
 	port: 8080,
 	publicUrl: undefined,
@@ -88,9 +83,12 @@ export async function loadConfig(argv: string[] = process.argv.slice(2)): Promis
 		throw new ConfigError("Missing '--config <path>'; a .mjs, .js, or .json config file is required.");
 	}
 
-	const fileConfig = await loadConfigFile(configPath);
+	const resolvedConfigPath = path.isAbsolute(configPath) ? configPath : path.resolve(process.cwd(), configPath);
+	const fileConfig = await loadConfigFile(resolvedConfigPath);
 	const merged = mergeConfig(DEFAULT_CONFIG, fileConfig);
-	return normalizeConfig(merged);
+	// Driver paths in the config resolve against the config file, not the
+	// process working directory.
+	return normalizeConfig(merged, path.dirname(resolvedConfigPath));
 }
 
 function readConfigArg(argv: string[]): string | undefined {
@@ -114,8 +112,7 @@ function readConfigArg(argv: string[]): string | undefined {
 	return undefined;
 }
 
-async function loadConfigFile(configPath: string): Promise<Record<string, unknown>> {
-	const resolvedPath = path.isAbsolute(configPath) ? configPath : path.resolve(process.cwd(), configPath);
+async function loadConfigFile(resolvedPath: string): Promise<Record<string, unknown>> {
 	const extension = path.extname(resolvedPath).toLowerCase();
 	if (extension !== '.mjs' && extension !== '.js' && extension !== '.json') {
 		throw new ConfigError(`Config file must use the .mjs, .js, or .json extension: '${resolvedPath}'.`);
@@ -176,9 +173,9 @@ function mergeConfig(base: Record<string, unknown>, override: Record<string, unk
 	return result;
 }
 
-function normalizeConfig(merged: Record<string, unknown>): GatewayConfig {
+function normalizeConfig(merged: Record<string, unknown>, configDir: string): GatewayConfig {
 	return {
-		driver: normalizeDriver(merged.driver),
+		driver: normalizeDriver(merged.driver, configDir),
 		host: readString(merged.host, '0.0.0.0', 'host'),
 		port: readPort(merged.port, 8080, 'port'),
 		publicUrl: readOptionalString(merged.publicUrl, 'publicUrl'),
@@ -214,56 +211,41 @@ function normalizeDynamicPort(value: unknown): DynamicPortRange {
 	return { start, end };
 }
 
-function normalizeDriver(value: unknown): DriverSelection {
+function normalizeDriver(value: unknown, configDir: string): DriverSelection {
 	if (typeof value === 'string') {
-		const kind = toBuiltinKind(value);
-		if (kind) {
-			return { kind, configs: cloneDriverConfigs() };
-		}
-		throw new ConfigError("'driver' as a string must be 'auto', 'docker', or 'kubernetes'; use an object with 'path' for a custom driver.");
+		return { kind: resolveDriverPath(value, configDir), options: {} };
 	}
 	if (!isPlainObject(value)) {
-		throw new ConfigError("'driver' must be a string or an object.");
+		throw new ConfigError("'driver' is required and must be an object; set 'driver.kind' to the driver module path.");
 	}
 
-	const rawKind = readString(value.kind, 'auto', 'driver.kind');
-	const builtinKind = toBuiltinKind(rawKind);
-	const kind = builtinKind ?? rawKind;
-	for (const key of Object.keys(value)) {
-		if (key !== 'kind' && key !== 'path' && key !== 'configs') {
-			throw new ConfigError(`Unknown driver field '${key}'; expected 'kind', 'path', or 'configs'.`);
+	const kind = resolveDriverPath(readDriverKind(value.kind), configDir);
+	const options: Record<string, unknown> = {};
+	for (const [key, option] of Object.entries(value)) {
+		if (key !== 'kind') {
+			options[key] = option;
 		}
 	}
-
-	const rawConfigs = value.configs;
-	if (rawConfigs !== undefined && !isPlainObject(rawConfigs)) {
-		throw new ConfigError("'driver.configs' must be an object of driver sections.");
-	}
-	const configs: Record<string, Record<string, unknown>> = {};
-	for (const [configKind, config] of Object.entries(rawConfigs ?? {})) {
-		if (!isPlainObject(config)) {
-			throw new ConfigError(`'driver.configs.${configKind}' must be an object.`);
-		}
-		configs[configKind] = config;
-	}
-
-	if (builtinKind) {
-		return { kind, configs };
-	}
-	const customPath = readOptionalString(value.path, 'driver.path');
-	if (!customPath) {
-		throw new ConfigError("'driver.path' is required for a custom driver kind.");
-	}
-	return { kind, path: customPath, configs };
+	return { kind, options };
 }
 
-function toBuiltinKind(value: string): 'auto' | 'docker' | 'kubernetes' | undefined {
-	const kind = value.trim().toLowerCase();
-	return kind === 'auto' || kind === 'docker' || kind === 'kubernetes' ? kind : undefined;
+function readDriverKind(value: unknown): string {
+	if (typeof value !== 'string' || !value.trim()) {
+		throw new ConfigError("'driver.kind' is required; set it to the driver module path, for example './drivers/docker.cjs'.");
+	}
+	return value.trim();
 }
 
-function cloneDriverConfigs(): Record<string, Record<string, unknown>> {
-	return Object.fromEntries(Object.entries(DEFAULT_DRIVER_CONFIGS).map(([kind, config]) => [kind, { ...config }]));
+function resolveDriverPath(value: string, configDir: string): string {
+	const resolved = path.isAbsolute(value) ? value : path.resolve(configDir, value);
+	if (!existsSync(resolved)) {
+		throw new ConfigError(
+			`Driver module '${resolved}' does not exist. `
+			+ "Set 'driver.kind' to the driver file path (relative paths resolve against the config file); "
+			+ "for example './drivers/docker.cjs'.",
+		);
+	}
+	return resolved;
 }
 
 function readString(value: unknown, fallback: string, name: string): string {

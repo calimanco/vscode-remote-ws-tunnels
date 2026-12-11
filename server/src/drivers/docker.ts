@@ -79,6 +79,14 @@ class DockerTargetContainer implements TargetContainer {
 	}
 }
 
+// Entry point of the separately bundled `docker` driver module. `options` is
+// the `driver` config object without `kind`, passed through unchanged.
+export function create(options: Readonly<Record<string, unknown>>): ContainerDriver {
+	const socket = options.socket;
+	const socketPath = typeof socket === 'string' && socket.trim() ? socket.trim() : '/var/run/docker.sock';
+	return new DockerDriver(socketPath);
+}
+
 export class DockerDriver implements ContainerDriver {
 	readonly kind = 'docker' as const;
 	private readonly docker: Docker;

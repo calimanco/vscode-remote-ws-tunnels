@@ -8,41 +8,33 @@ import path from 'node:path';
  * The Docker image copies it to the package root as /app/default.config.mjs.
  *
  * Usage:
- *   dev:     node server/out/index.js --config server/default.config.mjs
- *   package: node server/out/index.js --config /app/default.config.mjs
+ *   package: node gateway.cjs --config /app/default.config.mjs
+ *   source:  node server/out/index.js --config <your config>
  *
- * This file mirrors DEFAULT_CONFIG in server/src/config.ts.
- * The built-in defaults are merged first, then the file passed via
- * --config overrides them. Supported formats: .mjs, .js, .json.
+ * `driver.kind` is a path to the driver module, resolved against this config
+ * file. The packaged layout ships ./drivers/docker.cjs; in a source checkout
+ * point it at ./dist/drivers/docker.cjs (`npm run bundle:server`) or
+ * ./out/drivers/docker.js (`npm run compile:server`).
+ *
+ * This file mirrors DEFAULT_CONFIG in server/src/config.ts (except `driver`,
+ * which is always taken from the config file). Built-in defaults are merged
+ * for the gateway settings, then the file passed via --config overrides them.
+ * Supported formats: .mjs, .js, .json.
  */
 export default {
 	driver: {
-		// auto: probe Docker first, then Kubernetes.
-		// Built-ins: auto | docker | kubernetes.
-		// Any other value is a custom driver kind and requires `path`.
-		kind: 'auto',
+		// Required: path to the driver module, resolved against this file.
+		// There is no environment auto-detection.
+		kind: './drivers/docker.cjs',
 
-		// Driver-specific configuration, keyed by driver kind.
-		configs: {
-			docker: {
-				// Docker Engine socket; intended for local/testing use.
-				socket: '/var/run/docker.sock',
-			},
-			kubernetes: {
-				// Empty array means all namespaces.
-				// Set explicit namespaces in production to limit both resolve and connect(uri).
-				namespaces: [],
-				// Required only when the target Pod has multiple containers.
-				container: undefined,
-				// Only used with a local kubeconfig; in-cluster uses the ServiceAccount.
-				context: undefined,
-			},
-			// Custom driver example (also set driver.kind and driver.path):
-			// 'my-driver': { endpoint: '...', timeoutMs: 5000 },
-		},
+		// Everything else in `driver` is passed to the driver unchanged: the
+		// gateway does not validate, default, or restrict these fields.
+		socket: '/var/run/docker.sock',
 
-		// Custom driver module path, required when kind is not auto/docker/kubernetes:
-		// path: './drivers/my-driver.mjs',
+		// When kind points at drivers/kubernetes.cjs the options are:
+		// namespaces: [],      // empty = all namespaces; set them in production
+		// container: undefined, // only for Pods with multiple containers
+		// context: undefined,   // only with a local kubeconfig
 	},
 
 	// HTTP listen address and port.

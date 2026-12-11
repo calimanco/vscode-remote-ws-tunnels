@@ -12,9 +12,11 @@ const defaultConfigPath = path.resolve(
 );
 const fileConfig = (await import(pathToFileURL(defaultConfigPath).href)).default;
 
+// `driver` is always taken from the config file (no DEFAULT_CONFIG entry);
+// the shipped reference points at the bundled docker driver.
 assert.deepEqual(
 	fileConfig,
-	DEFAULT_CONFIG,
-	'default.config.mjs must stay in sync with DEFAULT_CONFIG in server/src/config.ts',
+	{ ...DEFAULT_CONFIG, driver: { kind: './drivers/docker.cjs', socket: '/var/run/docker.sock' } },
+	'default.config.mjs must stay in sync with DEFAULT_CONFIG in server/src/config.ts (except driver)',
 );
 console.log('default.config.mjs matches built-in defaults');

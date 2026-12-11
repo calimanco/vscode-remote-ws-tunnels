@@ -7,7 +7,9 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
-const gatewayEntry = path.join(repoRoot, 'server/out/index.js');
+const gatewayEntry = process.env.RWT_GATEWAY_ENTRY
+	? path.resolve(repoRoot, process.env.RWT_GATEWAY_ENTRY)
+	: path.join(repoRoot, 'server/out/index.js');
 
 function delay(ms) {
 	return new Promise(resolve => setTimeout(resolve, ms));
@@ -78,8 +80,15 @@ async function main() {
 	const port = await getFreePort();
 	const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'rwt-upgrade-'));
 	const configPath = path.join(tempDir, 'gateway.config.mjs');
+	// The driver bundle sits next to the gateway entry, whether this runs the
+	// compiled entry (drivers/docker.js) or the bundle (drivers/docker.cjs).
+	const driverEntry = path.join(
+		path.dirname(gatewayEntry),
+		'drivers',
+		path.extname(gatewayEntry) === '.cjs' ? 'docker.cjs' : 'docker.js',
+	);
 	await fs.writeFile(configPath, `export default {
-	driver: { kind: 'docker', configs: { docker: { socket: ${JSON.stringify(path.join(tempDir, 'docker.sock'))} } } },
+	driver: { kind: ${JSON.stringify(driverEntry)}, socket: ${JSON.stringify(path.join(tempDir, 'docker.sock'))} },
 	host: '127.0.0.1',
 	port: ${port},
 	targetPort: 34901,

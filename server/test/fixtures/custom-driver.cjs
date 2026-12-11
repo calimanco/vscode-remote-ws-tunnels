@@ -1,10 +1,10 @@
 'use strict';
 
 module.exports = class CustomDriver {
-	constructor(config) {
-		this.config = config;
+	constructor(options) {
+		this.options = options;
 		this.kind = 'custom-test';
-		this.section = config.driver?.configs?.[config.driver.kind];
+		this.section = options;
 	}
 
 	async resolve(target) {

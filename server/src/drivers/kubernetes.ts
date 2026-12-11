@@ -16,6 +16,42 @@ interface K8sClient {
 	readonly core: CoreV1Api;
 }
 
+// Entry point of the separately bundled `kubernetes` driver module. `options`
+// is the `driver` config object without `kind`, passed through unchanged.
+export function create(options: Readonly<Record<string, unknown>>, log: Log): ContainerDriver {
+	return new KubernetesDriver(readKubernetesOptions(options), log);
+}
+
+function readKubernetesOptions(options: Readonly<Record<string, unknown>>): KubernetesDriverOptions {
+	const rawNamespaces = options.namespaces;
+	if (rawNamespaces !== undefined && !Array.isArray(rawNamespaces)) {
+		throw new Error("'driver.namespaces' must be an array of strings.");
+	}
+	const namespaces = (rawNamespaces ?? []).map((value: unknown, index: number) => {
+		if (typeof value !== 'string' || !value.trim()) {
+			throw new Error(`'driver.namespaces[${index}]' must be a non-empty string.`);
+		}
+		return value.trim();
+	});
+
+	return {
+		namespaces,
+		container: readSectionString(options.container, 'driver.container'),
+		context: readSectionString(options.context, 'driver.context'),
+	};
+}
+
+function readSectionString(value: unknown, name: string): string | undefined {
+	if (value === undefined || value === null) {
+		return undefined;
+	}
+	if (typeof value !== 'string') {
+		throw new Error(`'${name}' must be a string.`);
+	}
+	const trimmed = value.trim();
+	return trimmed || undefined;
+}
+
 export class KubernetesDriver implements ContainerDriver {
 	readonly kind = 'kubernetes' as const;
 	private clientPromise: Promise<K8sClient> | undefined;

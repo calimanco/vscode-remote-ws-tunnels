@@ -1,9 +1,7 @@
 export default {
 	driver: {
-		kind: 'docker',
-		configs: {
-			docker: { socket: '/var/run/docker.sock' },
-		},
+		kind: './drivers/docker.cjs',
+		socket: '/var/run/docker.sock',
 	},
 	port: 8080,
 	publicUrl: 'ws://localhost:18080',

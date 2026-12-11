@@ -62,7 +62,7 @@ jobs:
           Install with:
           code --install-extension remote-ws-tunnels-${VERSION}.vsix
 
-          See README.md for proposed API setup."
+          See README.md (中文) / README.en.md for proposed API setup."
 
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "$ASSET" "$CHECKSUM" --clobber
@@ -100,6 +100,7 @@ jobs:
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
 
       - run: npm run check
+      - run: npm run test:bundle
       - run: npm run package:server
 
       - name: Create or update GitHub Release
@@ -108,16 +109,26 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           set -euo pipefail
-          ASSET="release/rwt-gateway-${VERSION}.tar.gz"
-          CHECKSUM="${ASSET}.sha256"
-          NOTES="Compiled RWT Gateway server ${VERSION}
+          shopt -s nullglob
+          ASSETS=(
+            "release/rwt-gateway-bundled-${VERSION}.tar.gz"
+            "release/rwt-gateway-bundled-${VERSION}.tar.gz.sha256"
+            release/rwt-gateway-driver-*-"${VERSION}".tar.gz
+            release/rwt-gateway-driver-*-"${VERSION}".tar.gz.sha256
+          )
+          NOTES="Bundled RWT Gateway server ${VERSION}
 
-          Download the tarball and checksum, then follow README.md in the archive."
+          Downloads:
+          - rwt-gateway-bundled-${VERSION}.tar.gz: gateway core, no install needed.
+          - rwt-gateway-driver-<name>-${VERSION}.tar.gz: one archive per driver;
+            extract it next to gateway.cjs.
+
+          Follow README.md (中文) / README.en.md in the archive."
 
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" "$ASSET" "$CHECKSUM" --clobber
+            gh release upload "$TAG" "${ASSETS[@]}" --clobber
           else
-            gh release create "$TAG" "$ASSET" "$CHECKSUM" \
+            gh release create "$TAG" "${ASSETS[@]}" \
               --title "RWT Gateway Server ${VERSION}" \
               --notes "$NOTES" \
               --latest=false

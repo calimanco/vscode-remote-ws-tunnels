@@ -4,6 +4,8 @@ import tseslint from 'typescript-eslint';
 
 const nodeTestGlobals = {
 	Buffer: 'readonly',
+	__dirname: 'readonly',
+	__filename: 'readonly',
 	clearTimeout: 'readonly',
 	console: 'readonly',
 	exports: 'readonly',
@@ -16,7 +18,7 @@ const nodeTestGlobals = {
 };
 
 export default defineConfig(
-	globalIgnores(['extension/out/', 'server/out/', 'release/', 'extension/src/vscode.proposed.*.d.ts']),
+	globalIgnores(['extension/out/', 'server/out/', 'server/dist/', 'release/', 'extension/src/vscode.proposed.*.d.ts']),
 	js.configs.recommended,
 	tseslint.configs.recommended,
 	{

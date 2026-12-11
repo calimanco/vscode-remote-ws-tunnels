@@ -6,7 +6,7 @@ import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { randomBytes } from 'node:crypto';
 import type { GatewayConfig } from './config';
-import type { TargetContainer } from './drivers';
+import type { TargetContainer } from './drivers/types';
 
 type Log = (message: string, ...args: unknown[]) => void;
 

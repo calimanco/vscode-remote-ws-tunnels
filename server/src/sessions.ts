@@ -3,7 +3,7 @@ import net from 'node:net';
 import { AuthorizationError, DEFAULT_SUBJECT, describeTarget } from './authz';
 import type { Authorizer } from './authz';
 import type { GatewayConfig } from './config';
-import type { ContainerDriver, TargetContainer, TargetEndpoint } from './drivers';
+import type { ContainerDriver, TargetContainer, TargetEndpoint } from './drivers/types';
 import type { ServerInstaller } from './serverInstaller';
 
 export interface SessionRequest {

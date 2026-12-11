@@ -13,7 +13,9 @@
         "build:extension": "npm run clean:extension && npm run compile:extension",
         "build:server": "npm run clean:server && npm run compile:server",
         "package:extension": "npm run build:extension && cd extension && vsce package --no-dependencies --allow-missing-repository --skip-license --allow-star-activation",
-        "package:server": "npm run build:server && node server/scripts/package.mjs",
+        "package:server": "npm run bundle:server && node server/scripts/package.mjs",
+        "bundle:server": "npm run clean:bundle && tsc -p server --noEmit && node server/scripts/bundle.mjs",
+        "clean:bundle": "node -e \"require('node:fs').rmSync('server/dist', { recursive: true, force: true })\"",
         "watch": "tsc -w -p .",
         "watch:server": "tsc -w -p server",
         "lint": "eslint .",
@@ -27,7 +29,8 @@
         "test:heartbeat": "npm run compile:server && node server/test/heartbeat.test.mjs",
         "test:extension-authz": "npm run compile:extension && node server/test/extension-authz-prompt.test.mjs && node server/test/extension-tunnel-expiry.test.mjs",
         "test:extension-command": "npm run compile:extension && node server/test/extension-open-command.test.mjs",
-        "test:k8s": "npm run compile:server && node server/test/k8s-exec.test.mjs"
+        "test:k8s": "npm run compile:server && node server/test/k8s-exec.test.mjs",
+        "test:bundle": "npm run bundle:server && node server/test/bundle.test.mjs && RWT_GATEWAY_ENTRY=server/dist/gateway.cjs node server/test/upgrade-hardening.test.mjs"
     },
     "dependencies": {
         "@kubernetes/client-node": "^2.0.1",
@@ -41,6 +44,7 @@
         "@types/vscode": "1.125.0",
         "@types/ws": "^8.18.2",
         "@vscode/vsce": "^4.1.0",
+        "esbuild": "^0.28.2",
         "eslint": "^10.13.0",
         "typescript": "~6.0.3",
         "typescript-eslint": "^8.72.1"

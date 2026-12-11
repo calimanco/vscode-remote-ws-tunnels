@@ -36,3 +36,13 @@ export interface ContainerDriver {
 	resolve(target: string): Promise<TargetContainer>;
 	connect(uri: string): Promise<TargetEndpoint>;
 }
+
+export type DriverLog = (message: string, ...args: unknown[]) => void;
+
+/** The `driver` config object without `kind`, forwarded unchanged. */
+export type DriverOptions = Readonly<Record<string, unknown>>;
+
+/** Expected export of a driver module; `create` receives the driver options. */
+export interface ContainerDriverModule {
+	create(options: DriverOptions, log: DriverLog): ContainerDriver | Promise<ContainerDriver>;
+}

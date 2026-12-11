@@ -1,5 +1,5 @@
 import type { GatewayConfig } from './config';
-import type { TargetContainer } from './drivers';
+import type { TargetContainer } from './drivers/types';
 
 type Log = (message: string, ...args: unknown[]) => void;
 
