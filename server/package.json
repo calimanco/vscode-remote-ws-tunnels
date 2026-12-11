@@ -1,6 +1,6 @@
 {
   "name": "rwt-gateway",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "description": "Remote WS Tunnels gateway: prepares VS Code Server sessions and relays WebSocket traffic to target containers.",
   "engines": {

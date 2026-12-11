@@ -3,7 +3,7 @@
   "displayName": "Remote WS Tunnels",
   "description": "WebSocket tunnel remote authority resolvers configured by prefix.",
   "publisher": "Linli",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "engines": {
     "vscode": "^1.125.0"
   },
